@@ -221,3 +221,26 @@ test('Fossify: tres sustancias en la misma hora → un solo bloque de 1 hora con
   assert.match(ics, /DTSTART:20261120T210000\r\nDTEND:20261120T220000/);
   assert.equal(ev.filter((e) => e.uid === 'g-2026-11-19-21')[0].title, '💊 Fina 1.25 mg · 21:30', 'jueves: solo finasterida');
 });
+
+test('biblioteca v7: dermastamp semanal los lunes por la noche desde el 30-11, uso continuo, con su ficha 31', { skip: !process.env.LIB_FILE && 'LIB_FILE no indicado' }, async () => {
+  const { readFileSync } = await import('node:fs');
+  const { calendarEvents, protocolFicha } = await import('../js/ajustes.js');
+  const { slotsOn, amountText } = await import('../js/schedule.js');
+  const lib = JSON.parse(readFileSync(process.env.LIB_FILE, 'utf8'));
+  if (!lib.templates.some((t) => t.id === 'derma-140')) return;
+  const { m, a } = await mk('2026-12-01');
+  await m.importLibrary(lib);
+  const [p] = await m.applyTemplate(a.id, 'derma-140', { start: '2026-11-30', duration: '' });
+  assert.equal(p.mode, 'continuo');
+  assert.equal(planEnd(p), null);
+  assert.equal(p.productId, 'drs140a');
+  assert.equal(slotsOn(p, '2026-11-30').length, 1, 'lunes 30-11: primera sesión');
+  assert.equal(slotsOn(p, '2026-12-01').length, 0, 'martes: nada');
+  assert.equal(slotsOn(p, '2026-12-07').length, 1);
+  assert.equal(amountText(slotsOn(p, '2026-12-14')[0].phase), '0.75 mm', 'sesión 3');
+  assert.equal(amountText(slotsOn(p, '2026-12-21')[0].phase), '0.75–1 mm', 'desde la sesión 4');
+  const ev = calendarEvents([p], () => 'Dermastamp', '2026-12-01');
+  assert.ok(ev.length >= 4 && ev.every((e) => e.start.getDay() === 1 && e.start.toTimeString().startsWith('21:00')));
+  const f = protocolFicha(await m.libraryInfo(), p, 'hombre');
+  assert.ok(f && /31\. Dermastamp/.test(typeof f === 'string' ? f : JSON.stringify(f)));
+});

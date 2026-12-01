@@ -421,7 +421,7 @@ export async function informes(view, r, ctx) {
   view.innerHTML = `<h1>Informes y exportación</h1>
     <form class="card noprint" id="flt"><div class="grid">${field('Desde', inp('from', q.from || addDays(todayISO(), -28), 'type="date" required'))}${field('Hasta', inp('to', q.to || todayISO(), 'type="date" required'))}
       ${field('Sustancia', `<select name="prod">${productOptions(products, q.prod)}</select>`)}
-      ${field('Categoría', `<select name="cat"><option value="">Todas</option>${['peptido', 'sarm', 'oral', 'combinacion', 'topico', 'cosmetico', 'custom'].map((c) => opt(c, c, q.cat)).join('')}</select>`)}</div>
+      ${field('Categoría', `<select name="cat"><option value="">Todas</option>${['peptido', 'sarm', 'oral', 'combinacion', 'topico', 'cosmetico', 'dispositivo', 'custom'].map((c) => opt(c, c, q.cat)).join('')}</select>`)}</div>
       <p class="row"><button>Generar informe</button>${rep ? '<button type="button" id="print" class="sec">Imprimir / guardar PDF</button>' : ''}</p></form>
     ${rep ? `<div class="card">${reportHTML({ ...rep, admins: filtered }, products)}
       <h3>Evolución del peso</h3><div class="chart">${lineChart(ws.map((w) => ({ date: w.date, value: w.kg })))}</div>

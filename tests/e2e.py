@@ -410,6 +410,22 @@ with sync_playwright() as p:
     ok('aplicar con fecha pasada: pregunta por los días anteriores', 'Días anteriores' in dlg(page).inner_text())
     dlg(page).locator('button:has-text("contar el cumplimiento desde hoy")').click(); page.wait_for_timeout(900)
     ok('cumplimiento desde hoy: anotado en el plan', 'El cumplimiento cuenta desde el' in page.inner_text('main') and 'Semanas 1–16' in page.inner_text('main'))
+    # dermastamp (biblioteca v7): semanal los lunes por la noche, uso continuo, primera sesión el último lunes
+    mon = today - dt.timedelta(days=today.weekday() or 7)
+    go(page, '#/biblioteca'); page.wait_for_timeout(400)
+    if page.locator('.tpl[data-id="derma-140"]').count():
+        page.locator('.tpl[data-id="derma-140"] .apply').click(); page.wait_for_timeout(300)
+        ok('dermastamp: sin duración = uso continuo', 'uso continuo' in dlg(page).inner_text())
+        page.select_option('dialog[open] [name=profileId]', label='Bruno'); page.fill('dialog[open] [name=start]', iso(mon))
+        page.click('dialog[open] button:has-text("Crear planes")'); page.wait_for_timeout(900)
+        dlg(page).locator('button:has-text("Elegir cuáles tomé")').click(); page.wait_for_timeout(500)
+        d = dlg(page); n_items = d.locator('[name=sel]').count()
+        ok(f'dermastamp: la sesión del lunes {mon.day} para marcar ({n_items})', n_items == 1)
+        d.locator('[name=sel]').nth(0).check(); d.locator("button[data-v=realizado]").click(); page.wait_for_timeout(900)
+        t = page.inner_text('main')
+        ok('dermastamp: plan semanal los lunes por la noche, 0.75 mm, con tu ficha', 'Dermastamp' in t and 'lunes · Noche' in t and '0.75 mm' in t)
+        go(page, f'#/historial?from={iso(mon)}&to={iso(mon)}'); page.wait_for_timeout(400)
+        ok('dermastamp: la primera sesión queda registrada', 'Dermastamp' in page.inner_text('main'))
     page.select_option('#profileSel', label='Ana'); page.wait_for_timeout(300)
 
     # tomas sin plan: el registro propone el plan y la previsión las reconoce

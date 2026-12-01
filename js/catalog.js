@@ -46,6 +46,7 @@ export const CATALOG = [
   k({ id: 'fina1', substance: 'Finasterida', active: 'Finasterida', brands: ['Finpecia 1', 'Finax 1'], category: 'oral', form: 'Tableta', unitLabel: 'tableta', unitContent: 1, unitsPerPack: 150, status: 'plan', rx: true, excelId: 14, source: 'Productos fila 18 (ID 14) — paquete real de 150', confidence: 'alta' }),
   k({ id: 'fina1h', substance: 'Finasterida', active: 'Finasterida', category: 'oral', form: 'Tableta', unitLabel: 'tableta', unitContent: 1, unitsPerPack: 100, status: 'historico', rx: true, excelId: 14, source: 'Productos fila 18, presentación QSC', confidence: 'alta' }),
   k({ id: 'fina5', substance: 'Finasterida', active: 'Finasterida', brands: ['Финакон 5 mg (Finacon 5 mg), PharmaCons'], category: 'oral', form: 'Tableta recubierta (filmirana)', unitLabel: 'tableta', unitContent: 5, unitsPerPack: 30, status: 'protocolo', rx: true, source: 'Caja del usuario (17-nov-2026)', confidence: 'alta' }),
+  k({ id: 'drs140a', substance: 'Dermastamp DRS 140A', active: 'Micropunción (sin principio activo)', brands: ['DRS 140A (eMAG)'], category: 'dispositivo', form: 'Sello de microagujas regulable, 140 agujas, dial de 0 a 3,0 mm', unitLabel: 'unidad', unitsPerPack: 1, status: 'protocolo', source: 'Compra del usuario en eMAG (3 unidades, 1-dic-2026)', confidence: 'alta' }),
   k({ id: 'dapo30', substance: 'Dapoxetina', active: 'Dapoxetina', brands: ['Dapoforce 30', 'Poxet 30', 'Duralast 30'], category: 'oral', form: 'Tableta', unitLabel: 'tableta', unitContent: 30, unitsPerPack: 100, status: 'plan', rx: true, excelId: 15, source: 'Productos fila 19 (ID 15)', confidence: 'alta' }),
   k({ id: 'dapo60m', substance: 'Dapoxetina', active: 'Dapoxetina', category: 'oral', form: 'Tableta', unitLabel: 'tableta', unitContent: 60, unitsPerPack: 150, status: 'mercado', rx: true, source: 'Ofertas fila 189 (no comparable)', confidence: 'media' }),
   k({ id: 'tada40', substance: 'Tadalafilo', active: 'Tadalafilo', brands: ['Vidalista 40', 'Tadarise 40', 'Tadalista 40', 'Actilis Double 40', 'Tadadel 40'], category: 'oral', form: 'Tableta', unitLabel: 'tableta', unitContent: 40, unitsPerPack: 300, status: 'plan', rx: true, excelId: 16, source: 'Productos fila 20 (ID 16) — plan desde 12-oct-2026', confidence: 'alta' }),
@@ -75,7 +76,7 @@ export const CATALOG = [
 
 export const CATEGORY_LABEL = {
   peptido: 'Péptido / vial de investigación', sarm: 'SARM (investigación)', oral: 'Oral', combinacion: 'Combinación oral',
-  topico: 'Tópico', cosmetico: 'Cosmético', suplemento: 'Suplemento / nutriente', custom: 'Añadido por el usuario',
+  topico: 'Tópico', cosmetico: 'Cosmético', dispositivo: 'Dispositivo', suplemento: 'Suplemento / nutriente', custom: 'Añadido por el usuario',
 };
 export const STATUS_LABEL = { plan: 'Plan actual', alternativa: 'Alternativa aceptada', historico: 'Plan anterior', mercado: 'Vista en ofertas', adicional: 'Producto adicional', protocolo: 'De tu protocolo', custom: 'Añadido por el usuario' };
 export const RUO_LABEL = 'Sustancia de investigación — no apta para uso humano';
