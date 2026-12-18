@@ -494,7 +494,7 @@ export class Model {
     if (lastDay) { must(isDate(lastDay), 'Último día no válido'); must(lastDay >= p.start && lastDay < start, 'El último día tiene que estar entre el inicio de este ciclo y la vuelta'); }
     const np = await this._nextCycle(profileId, p, start);
     const note = lastDay ? `Interrumpido: último día el ${esD(lastDay)}; ciclo nuevo desde el ${esD(start)}` : `Ciclo nuevo desde el ${esD(start)}`;
-    await this.updatePlan(profileId, p.id, { ...(lastDay ? { end: lastDay } : {}), notes: [p.notes, note].filter(Boolean).join('\n') });
+    await this.updatePlan(profileId, p.id, { ...(lastDay ? { end: lastDay, lastDay } : {}), notes: [p.notes, note].filter(Boolean).join('\n') });
     return np;
   }
   async startNextCycle(profileId, planId, start = this.today()) {
@@ -507,6 +507,11 @@ export class Model {
   // y el anterior se cierra. Es idempotente; se llama al abrir Hoy, el calendario y los avisos.
   async ensureCycles(profileId) {
     const t = this.today(), made = [];
+    // v29: los ciclos cerrados con «Empezar de nuevo» en la v27–v28 guardaron su último día solo como fin: se copia a lastDay (una vez).
+    if (!(await this.store.get('settings', 'mig-v29-lastday'))) {
+      for (const pr of await this.profiles()) for (const p of await this.list('plans', pr.id)) if (p.closed && !p.lastDay && p.end && p.nextPlanId && /Interrumpido: último día el/.test(p.notes || '')) await this.store.put('plans', { ...p, lastDay: p.end });
+      await this.store.put('settings', { id: 'mig-v29-lastday', at: this.stamp() });
+    }
     // v20: el ciclo siguiente ya no empieza solo por defecto; la app pregunta. Se aplica una vez a los planes creados con la v19.
     if (!(await this.store.get('settings', 'mig-v20-repeat'))) {
       for (const pr of await this.profiles()) for (const p of await this.list('plans', pr.id)) if (p.repeat === true && !p.closed && p.templateId && p.enteredBy === 'Biblioteca de protocolos') await this.updatePlan(pr.id, p.id, { repeat: false });
@@ -529,7 +534,11 @@ export class Model {
     must(p && p.profileId === profileId, 'Plan inexistente o de otro perfil');
     return this._update('plans', planId, { reviewsDone: [...new Set([...(p.reviewsDone || []), date])] }, profileId);
   }
-  async closePlan(profileId, planId, closed = true) { return this._update('plans', planId, { closed }, profileId); }
+  // lastDay: último día que lo tomaste; hasta ese día el plan cerrado se sigue viendo en el calendario (historia).
+  async closePlan(profileId, planId, closed = true, lastDay = '') {
+    if (closed && lastDay) { const p = await this._plan(profileId, planId); must(isDate(lastDay) && lastDay >= p.start, 'El último día tiene que ser posterior al inicio del plan'); }
+    return this._update('plans', planId, closed ? { closed, lastDay: lastDay || '' } : { closed }, profileId);
+  }
 
   // ── administraciones ──
   async addAdministration(profileId, d) {

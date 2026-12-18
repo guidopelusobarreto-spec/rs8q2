@@ -225,7 +225,16 @@ export async function planDetalle(view, r, ctx) {
     });
     if (ok) { toast('Frecuencia guardada'); planDetalle(view, r, ctx); }
   }));
-  $('#close').addEventListener('click', async () => { await m.closePlan(ctx.profileId, p.id, !p.closed); planDetalle(view, r, ctx); });
+  $('#close').addEventListener('click', async () => {
+    if (p.closed) { await m.closePlan(ctx.profileId, p.id, false); return planDetalle(view, r, ctx); }
+    const done = admins.filter((a) => ['realizado', 'retrasado'].includes(a.status) && belongsTo(a, p)).map((a) => a.date).sort().pop() || '';
+    const ok = await dialog(`<form><h2>Cerrar plan</h2><p class="small">Deja de avisarte y de pedirte registros. No se borra nada: sigue en Planes y en el Resumen.</p>
+      ${field('Último día que lo tomaste', inp('last', done, 'type="date"'))}<p class="small muted">Hasta ese día el calendario lo sigue mostrando como antes. Déjalo vacío si no quieres que aparezca.</p>
+      <div class="row"><button class="ok">Cerrar plan</button><button type="button" class="ghost" data-close>Cancelar</button></div></form>`, {
+      onSubmit: async (d) => { await m.closePlan(ctx.profileId, p.id, true, d.last || ''); return true; },
+    });
+    if (ok) planDetalle(view, r, ctx);
+  });
   // Lo dejaste y vuelves a empezar: este ciclo termina en tu último día y se crea el siguiente desde la semana 1.
   $('#restartBtn')?.addEventListener('click', async () => {
     const done = admins.filter((a) => ['realizado', 'retrasado'].includes(a.status) && belongsTo(a, p)).map((a) => a.date).sort().pop() || '';

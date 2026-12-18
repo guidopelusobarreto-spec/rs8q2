@@ -287,3 +287,42 @@ test('resumen de uso: por año y por mes, con el ciclo interrumpido y su duraci�
   assert.equal(dic.substances.length, 0);
   assert.equal(dic.cycles.length, 0, 'terminado el 20-11: no sale en diciembre');
 });
+
+test('ciclo cerrado con último día: los días hasta ese día se ven como antes; después, nada; sin avisos de pendientes', async () => {
+  const { buildAgenda, slotsOn } = await import('../js/schedule.js');
+  const { pendingDoses } = await import('../js/ajustes.js');
+  const { m, a } = await mk('2026-12-18');
+  const text = '1 vez por semana';
+  const p = await m.addPlan(a.id, { mode: 'pendiente', name: 'Reta', substance: 'Retatrutida', productId: 'reta15', start: '2026-09-18', phases: [ph(1, 4, 2, text), ph(5, 12, 4, text)] });
+  await m.setFrequency(a.id, p.id, text, { kind: 'days', days: [5], perDay: 1, perWeek: null, times: ['21:30'], moments: [] });
+  await m.addAdministration(a.id, { planId: p.id, date: '2026-10-09', time: '21:30', amount: 2, unit: 'mg', status: 'realizado', productId: 'reta15' });
+  await m.restartCycle(a.id, p.id, '2027-01-01', '2026-11-20');
+  const [plans, admins] = [await m.list('plans', a.id), await m.list('administrations', a.id)];
+  const old = plans.find((x) => x.id === p.id);
+  const ag = buildAgenda({ plans, admins, date: '2026-10-09' });
+  assert.equal(ag.slots.filter((s) => s.plan.id === p.id && s.status === 'done').length, 1, 'el 9-oct se ve hecho, como antes');
+  assert.equal(slotsOn(old, '2026-11-20').length, 1, 'el último día aún cuenta');
+  assert.equal(slotsOn(old, '2026-11-27').length, 0, 'después del último día, nada');
+  assert.equal(buildAgenda({ plans, admins, date: '2026-12-18' }).slots.length, 0);
+  assert.equal((await pendingDoses({ model: m, profileId: a.id }, plans, '2026-12-17', '2026-09-01')).length, 0, 'un ciclo cerrado no pide registrar olvidos');
+  const sw = await m.addPlan(a.id, { mode: 'pendiente', name: 'Sustituido', substance: 'Creatina', productId: 'crea500', start: '2026-09-18', phases: [ph(1, null, 5, '1 vez al día')] });
+  await m.closePlan(a.id, sw.id, true);
+  assert.equal(slotsOn((await m.list('plans', a.id)).find((x) => x.id === sw.id), '2026-10-09').length, 0, 'cerrado sin último día: no se muestra');
+  await m.closePlan(a.id, sw.id, true, '2026-10-31');
+  const sw2 = (await m.list('plans', a.id)).find((x) => x.id === sw.id);
+  assert.deepEqual([slotsOn(sw2, '2026-10-31').length, slotsOn(sw2, '2026-11-01').length], [1, 0], '«Cerrar plan» con último día: se ve hasta ese día');
+  await m.closePlan(a.id, sw.id, false);
+  assert.equal(slotsOn((await m.list('plans', a.id)).find((x) => x.id === sw.id), '2026-12-18').length, 1, 'al reabrir vuelve a contar');
+});
+
+test('v29: un ciclo cerrado con «Empezar de nuevo» en la v27–v28 (solo fin) recupera su último día', async () => {
+  const { slotsOn } = await import('../js/schedule.js');
+  const { m, a } = await mk('2026-12-18');
+  const p = await m.addPlan(a.id, { mode: 'pendiente', name: 'Reta', substance: 'Retatrutida', productId: 'reta15', start: '2026-09-18', phases: [ph(1, 12, 2, '1 vez por semana, los viernes')] });
+  const np = await m.addPlan(a.id, { mode: 'pendiente', name: 'Reta · ciclo 2', substance: 'Retatrutida', productId: 'reta15', start: '2027-01-01', phases: [ph(1, 12, 2, '1 vez por semana, los viernes')] });
+  await m.store.put('plans', { ...(await m.store.get('plans', p.id)), closed: true, end: '2026-11-20', nextPlanId: np.id, notes: 'Interrumpido: último día el 20/11/2026; ciclo nuevo desde el 01/01/2027' });
+  await m.agenda(a.id, '2026-10-09');
+  const old = await m.store.get('plans', p.id);
+  assert.equal(old.lastDay, '2026-11-20');
+  assert.deepEqual([slotsOn(old, '2026-11-20').length, slotsOn(old, '2026-11-27').length], [1, 0]);
+});

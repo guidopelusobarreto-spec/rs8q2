@@ -96,8 +96,11 @@ const first = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u
 const subOf = (pid) => CATALOG.find((c) => c.id === pid)?.substance || '';
 // Si el plan aún no tiene presentación (p. ej. «15 o 30 mg»), cuenta la toma sin plan de la misma sustancia.
 export const belongsTo = (a, plan) => a.planId === plan.id || (!a.planId && (plan.productId ? a.productId === plan.productId : !!plan.substance && first(subOf(a.productId)) === first(plan.substance)));
+// Un plan cerrado con «último día» (lastDay: «Empezar de nuevo» o «Cerrar plan») sigue contando como historia hasta ese día:
+// el calendario y la vista del día lo muestran como antes. Cerrado sin último día (p. ej. sustituido por otro protocolo): ya no.
 const activePhase = (plan, date) => {
-  if (plan.closed || !plan.start || date < plan.start) return null;
+  if (!plan.start || date < plan.start) return null;
+  if (plan.closed && !(plan.lastDay && date <= plan.lastDay)) return null;
   const end = planEnd(plan);
   if (end && date > end) return null;
   const ph = phaseFor(plan, date);
