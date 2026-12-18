@@ -326,3 +326,37 @@ test('v29: un ciclo cerrado con «Empezar de nuevo» en la v27–v28 (solo fin) 
   assert.equal(old.lastDay, '2026-11-20');
   assert.deepEqual([slotsOn(old, '2026-11-20').length, slotsOn(old, '2026-11-27').length], [1, 0]);
 });
+
+test('ciclo cerrado: los «omitido» posteriores al último día no salen en el calendario y su recordatorio termina ese día (pasa al ciclo nuevo)', async () => {
+  const { occurrences } = await import('../js/model.js');
+  const { m, a } = await mk('2026-12-18');
+  const text = '1 vez por semana';
+  const p = await m.addPlan(a.id, { mode: 'pendiente', name: 'Reta', substance: 'Retatrutida', productId: 'reta15', start: '2026-09-18', phases: [ph(1, 12, 2, text)] });
+  const r = await m.addReminder(a.id, { label: 'Dosis de retatruida', planId: p.id, times: ['21:30'], days: [5], startDate: '2026-09-18' });
+  const other = await m.addReminder(a.id, { label: 'Agua', times: ['10:00'], startDate: '2026-09-18' });
+  for (const [d, st] of [['2026-11-13', 'omitido'], ['2026-11-27', 'omitido'], ['2026-12-04', 'omitido']]) await m.addAdministration(a.id, { planId: p.id, date: d, time: '21:00', status: st, productId: 'reta15' });
+  const np = await m.restartCycle(a.id, p.id, '2027-01-01', '2026-11-20');
+  const cal = await m.calendar(a.id, '2026-11-01', '2026-12-31');
+  const regs = cal.filter((x) => x.type === 'registro').map((x) => x.date);
+  assert.deepEqual(regs, ['2026-11-13'], 'solo el omitido dentro del ciclo');
+  const rems = await m.list('reminders', a.id);
+  const old = rems.find((x) => x.id === r.id), copy = rems.find((x) => x.id !== r.id && x.label === 'Dosis de retatruida');
+  assert.equal(old.endDate, '2026-11-20');
+  assert.ok(copy && copy.planId === np.id && copy.startDate === '2027-01-01' && copy.endDate === '');
+  assert.equal(rems.find((x) => x.id === other.id).endDate, '', 'los recordatorios de otras cosas no se tocan');
+  const occ = rems.flatMap((x) => occurrences(x, '2026-11-21', '2027-01-08')).filter((o) => o.reminder.label === 'Dosis de retatruida').map((o) => o.date);
+  assert.deepEqual(occ, ['2027-01-01', '2027-01-08']);
+});
+
+test('v30: recordatorios de un ciclo ya cerrado con «Empezar de nuevo» antes de esta versión (una sola vez)', async () => {
+  const { m, a } = await mk('2026-12-18');
+  const p = await m.addPlan(a.id, { mode: 'pendiente', name: 'Reta', substance: 'Retatrutida', productId: 'reta15', start: '2026-09-18', phases: [ph(1, 12, 2, '1 vez por semana')] });
+  const np = await m.addPlan(a.id, { mode: 'pendiente', name: 'Reta · ciclo 2', substance: 'Retatrutida', productId: 'reta15', start: '2027-01-01', phases: [ph(1, 12, 2, '1 vez por semana')] });
+  await m.store.put('plans', { ...(await m.store.get('plans', p.id)), closed: true, end: '2026-11-20', lastDay: '2026-11-20', nextPlanId: np.id });
+  await m.addReminder(a.id, { label: 'Dosis', productId: 'reta15', times: ['21:30'], days: [5], startDate: '2026-09-18' });
+  await m.agenda(a.id);
+  await m.agenda(a.id);
+  const rems = await m.list('reminders', a.id);
+  assert.equal(rems.length, 2);
+  assert.deepEqual(rems.map((x) => [x.startDate, x.endDate]).sort(), [['2026-09-18', '2026-11-20'], ['2027-01-01', '']]);
+});

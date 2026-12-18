@@ -495,7 +495,19 @@ export class Model {
     const np = await this._nextCycle(profileId, p, start);
     const note = lastDay ? `Interrumpido: último día el ${esD(lastDay)}; ciclo nuevo desde el ${esD(start)}` : `Ciclo nuevo desde el ${esD(start)}`;
     await this.updatePlan(profileId, p.id, { ...(lastDay ? { end: lastDay, lastDay } : {}), notes: [p.notes, note].filter(Boolean).join('\n') });
+    if (lastDay) await this._endReminders(profileId, p, lastDay, np);
     return np;
+  }
+  // Recordatorios de un plan que se cierra en «lastDay» (los ligados al plan o, sin plan, a su presentación): terminan ese día.
+  // Si hay ciclo siguiente, se copian desde su inicio, ligados a él.
+  async _endReminders(profileId, p, lastDay, next = null) {
+    for (const r of await this.list('reminders', profileId)) {
+      const linked = r.planId ? r.planId === p.id : !!p.productId && r.productId === p.productId;
+      if (!linked || (r.endDate && r.endDate <= lastDay) || (r.startDate && r.startDate > lastDay)) continue;
+      await this._update('reminders', r.id, { endDate: lastDay }, profileId);
+      if (next && !next.closed && (!r.endDate || r.endDate >= next.start))
+        await this.addReminder(profileId, { ...r, planId: r.planId ? next.id : '', startDate: next.start, endDate: r.endDate || '' });
+    }
   }
   async startNextCycle(profileId, planId, start = this.today()) {
     const p = await this._plan(profileId, planId);
@@ -511,6 +523,14 @@ export class Model {
     if (!(await this.store.get('settings', 'mig-v29-lastday'))) {
       for (const pr of await this.profiles()) for (const p of await this.list('plans', pr.id)) if (p.closed && !p.lastDay && p.end && p.nextPlanId && /Interrumpido: último día el/.test(p.notes || '')) await this.store.put('plans', { ...p, lastDay: p.end });
       await this.store.put('settings', { id: 'mig-v29-lastday', at: this.stamp() });
+    }
+    // v30: recordatorios de los ciclos ya cerrados con «Empezar de nuevo» (v27–v29): terminan en su último día y pasan al ciclo siguiente.
+    if (!(await this.store.get('settings', 'mig-v30-reminders'))) {
+      for (const pr of await this.profiles()) {
+        const all = await this.list('plans', pr.id);
+        for (const p of all) if (p.closed && p.lastDay && p.nextPlanId) await this._endReminders(pr.id, p, p.lastDay, all.find((x) => x.id === p.nextPlanId) || null);
+      }
+      await this.store.put('settings', { id: 'mig-v30-reminders', at: this.stamp() });
     }
     // v20: el ciclo siguiente ya no empieza solo por defecto; la app pregunta. Se aplica una vez a los planes creados con la v19.
     if (!(await this.store.get('settings', 'mig-v20-repeat'))) {
@@ -537,7 +557,9 @@ export class Model {
   // lastDay: último día que lo tomaste; hasta ese día el plan cerrado se sigue viendo en el calendario (historia).
   async closePlan(profileId, planId, closed = true, lastDay = '') {
     if (closed && lastDay) { const p = await this._plan(profileId, planId); must(isDate(lastDay) && lastDay >= p.start, 'El último día tiene que ser posterior al inicio del plan'); }
-    return this._update('plans', planId, closed ? { closed, lastDay: lastDay || '' } : { closed }, profileId);
+    const out = await this._update('plans', planId, closed ? { closed, lastDay: lastDay || '' } : { closed }, profileId);
+    if (closed && lastDay) await this._endReminders(profileId, out, lastDay);
+    return out;
   }
 
   // ── administraciones ──
@@ -695,7 +717,9 @@ export class Model {
     const add = (date, type, text, ref, time = '') => { if (date >= from && date <= to) items.push({ date, time, type, text, ref }); };
     const name = async (id) => (await this.product(id))?.substance || '';
     for (const r of await this.list('reminders', profileId)) for (const o of occurrences(r, from, to)) add(o.date, 'recordatorio', r.label, r.id, o.time);
-    for (const a of await this.list('administrations', profileId)) add(a.date, a.status === 'cancelado' ? 'anulado' : 'registro', `${await name(a.productId)} — ${ADMIN_STATUS[a.status]}${a.amount != null ? ` (${a.amount} ${a.unit})` : ''}${a.forDate ? ` · cuenta como la prevista del ${esD(a.forDate)}` : ''}`, a.id, a.time);
+    // «Omitido» después del último día de un ciclo cerrado: ya no había toma prevista; sigue en el Historial, pero no en el calendario.
+    const closedTill = new Map((await this.list('plans', profileId)).filter((p) => p.closed && p.lastDay).map((p) => [p.id, p.lastDay]));
+    for (const a of await this.list('administrations', profileId)) if (!(a.status === 'omitido' && closedTill.has(a.planId) && a.date > closedTill.get(a.planId))) add(a.date, a.status === 'cancelado' ? 'anulado' : 'registro', `${await name(a.productId)} — ${ADMIN_STATUS[a.status]}${a.amount != null ? ` (${a.amount} ${a.unit})` : ''}${a.forDate ? ` · cuenta como la prevista del ${esD(a.forDate)}` : ''}`, a.id, a.time);
     // Un protocolo aplicado junto lleva una sola marca de inicio, fin, pausa y revisión (no una por sustancia).
     // Los planes cerrados conservan su inicio y su fin como historia, pero ya no generan revisiones.
     await this.ensureCycles(profileId);
