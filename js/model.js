@@ -484,6 +484,19 @@ export class Model {
     const p = await this._plan(profileId, planId);
     return this.updatePlan(profileId, planId, { repeat: false, closed: true, notes: [p.notes, `No sigues con este ciclo (decidido el ${esD(this.today())})`].filter(Boolean).join('\n') });
   }
+  // Empezar de nuevo desde la semana 1 tras dejarlo (p. ej. una interrupción larga): el plan actual termina en tu último día
+  // y se cierra con todo su historial; el ciclo nuevo copia fases, frecuencia corregida y notas-guía desde «start».
+  async restartCycle(profileId, planId, start, lastDay = '') {
+    const p = await this._plan(profileId, planId);
+    must(isDate(start), 'Indica la fecha en que vuelves a empezar');
+    must(!p.nextPlanId, 'Este ciclo ya tiene uno siguiente');
+    must(start > p.start, 'La vuelta tiene que ser posterior al inicio de este ciclo');
+    if (lastDay) { must(isDate(lastDay), 'Último día no válido'); must(lastDay >= p.start && lastDay < start, 'El último día tiene que estar entre el inicio de este ciclo y la vuelta'); }
+    const np = await this._nextCycle(profileId, p, start);
+    const note = lastDay ? `Interrumpido: último día el ${esD(lastDay)}; ciclo nuevo desde el ${esD(start)}` : `Ciclo nuevo desde el ${esD(start)}`;
+    await this.updatePlan(profileId, p.id, { ...(lastDay ? { end: lastDay } : {}), notes: [p.notes, note].filter(Boolean).join('\n') });
+    return np;
+  }
   async startNextCycle(profileId, planId, start = this.today()) {
     const p = await this._plan(profileId, planId);
     must(isDate(start), 'Fecha no válida');

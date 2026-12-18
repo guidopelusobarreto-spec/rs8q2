@@ -8,7 +8,7 @@ import { WHO_ACTIVITY, EMERGENCY } from './safety.js';
 import { productOptions, alertBox, dehydration, DEHYDRATION_TEXT, ruoBadge } from './views1.js';
 import { setPin, checkPin, askPermission, notifySupported, remindersToICS, checkDue } from './notify.js';
 import { confirmCompat } from './views3.js';
-import { scheduleFor, scheduleText, adherence, KINDS, DAY_NAMES, MOMENTS, substanceWeek, substanceWeekText, sameReadingTexts } from './schedule.js';
+import { scheduleFor, scheduleText, adherence, KINDS, DAY_NAMES, MOMENTS, substanceWeek, substanceWeekText, sameReadingTexts, belongsTo } from './schedule.js';
 import { saveUI, refreshProfiles, ctx as appCtx, installApp, appInstalledHere, updateLockBtn } from './app.js';
 import { hoy } from './hoy.js';
 
@@ -149,10 +149,12 @@ export async function planDetalle(view, r, ctx) {
       <dt>Cantidad del plan</dt><dd>${p.plannedAmount != null ? `${fmtNum(p.plannedAmount, 4)} ${esc(p.plannedUnit)}` : '—'}</dd><dt>Pauta anotada</dt><dd>${esc(p.scheduleNote || '—')}</dd>
       <dt>Fases del protocolo</dt><dd>${p.phases?.length ? p.phases.map((f) => esc(phaseText(f))).join('<br>') : '—'}</dd>
       <dt>Revisión periódica</dt><dd>${p.reviewEveryDays ? `cada ${p.reviewEveryDays} días · próxima ${fmtDate(nextReview)}` : '—'}</dd>
+      ${p.nextPlanId ? `<dt>Ciclo siguiente</dt><dd><a href="#/plan/${esc(p.nextPlanId)}">Abrir el ciclo siguiente</a></dd>` : ''}
+      ${p.notes ? `<dt>Observaciones</dt><dd>${esc(p.notes).replace(/\n/g, '<br>')}</dd>` : ''}
       <dt>Fuente</dt><dd>${esc(p.source || '—')}</dd><dt>Introducido por</dt><dd>${esc(p.enteredBy || '—')}</dd><dt>Registrado</dt><dd>${new Date(p.createdAt).toLocaleString('es-ES')}</dd></dl>
       <div class="row noprint" style="margin-top:.6rem"><button id="edit" class="sec">Editar</button>${lastReview ? `<button id="rev" class="sec">Marcar revisión del ${fmtDate(lastReview)} como hecha</button>` : ''}<button id="close" class="sec">${p.closed ? 'Reabrir' : 'Cerrar plan'}</button>
       <a class="btn sec" href="#/pct?ciclo=${p.id}">Seguimiento postciclo</a>
-      <button id="startBtn" class="sec">Fecha de inicio${sibs.length > 1 ? ' del protocolo' : ''}</button>${p.start < t ? '<button id="backBtn" class="sec">Días anteriores</button>' : ''}${p.closed ? '' : '<button id="switchBtn" class="sec">Cambiar de protocolo</button><button id="icsBtn" class="sec">Avisos en Fossify</button>'}</div>
+      <button id="startBtn" class="sec">Fecha de inicio${sibs.length > 1 ? ' del protocolo' : ''}</button>${p.closed || p.nextPlanId ? '' : '<button id="restartBtn" class="sec">Empezar de nuevo (semana 1)</button>'}${p.start < t ? '<button id="backBtn" class="sec">Días anteriores</button>' : ''}${p.closed ? '' : '<button id="switchBtn" class="sec">Cambiar de protocolo</button><button id="icsBtn" class="sec">Avisos en Fossify</button>'}</div>
       ${p.trackFrom ? `<p class="small">El cumplimiento cuenta desde el ${fmtDate(p.trackFrom)}.</p>` : ''}
       ${p.history?.length ? `<details><summary>Historial de modificaciones (${p.history.length})</summary><ul class="small">${p.history.map((h) => `<li>${new Date(h.at).toLocaleString('es-ES')}: ${h.changes.map((c) => esc(c.field)).join(', ')}</li>`).join('')}</ul></details>` : ''}</div>
     ${protoHTML ? `<div class="card" id="protocolo"><h2 style="margin-top:0">Tu protocolo (guía)</h2>${protoHTML}</div>` : ''}
@@ -224,6 +226,20 @@ export async function planDetalle(view, r, ctx) {
     if (ok) { toast('Frecuencia guardada'); planDetalle(view, r, ctx); }
   }));
   $('#close').addEventListener('click', async () => { await m.closePlan(ctx.profileId, p.id, !p.closed); planDetalle(view, r, ctx); });
+  // Lo dejaste y vuelves a empezar: este ciclo termina en tu último día y se crea el siguiente desde la semana 1.
+  $('#restartBtn')?.addEventListener('click', async () => {
+    const done = admins.filter((a) => ['realizado', 'retrasado'].includes(a.status) && belongsTo(a, p)).map((a) => a.date).sort().pop() || '';
+    let np = null;
+    const ok = await dialog(`<form><h2>Empezar de nuevo desde la semana 1</h2>
+      <p class="small">Este ciclo termina en tu último día y se cierra con sus tomas, pausas y notas. Se crea el ciclo ${(p.cycleNo || 1) + 1} con las mismas fases (también tus ajustes y tu frecuencia corregida) desde el día que vuelvas: la app cuenta otra vez desde la semana 1 de tu protocolo.</p>
+      ${sibs.length > 1 ? `<p class="small">Solo «${esc(labelOf(p))}»: las demás sustancias del protocolo siguen igual.</p>` : ''}
+      ${field('Último día que lo tomaste', inp('last', done, 'type="date"'))}
+      ${field('Vuelves a empezar el', inp('start', '', 'type="date" required'))}
+      <div class="row"><button class="ok">Empezar de nuevo</button><button type="button" class="ghost" data-close>Cancelar</button></div></form>`, {
+      onSubmit: async (d) => { np = await m.restartCycle(ctx.profileId, p.id, d.start, d.last || ''); return true; },
+    });
+    if (ok && np) { toast(`Ciclo ${np.cycleNo} desde el ${fmtDate(np.start)}`); location.hash = `#/plan/${np.id}`; }
+  });
 }
 
 export function reportHTML(rep, products) {

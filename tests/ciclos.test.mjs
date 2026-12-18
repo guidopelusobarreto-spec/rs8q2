@@ -244,3 +244,25 @@ test('biblioteca v7: dermastamp semanal los lunes por la noche desde el 30-11, u
   const f = protocolFicha(await m.libraryInfo(), p, 'hombre');
   assert.ok(f && /31\. Dermastamp/.test(typeof f === 'string' ? f : JSON.stringify(f)));
 });
+
+test('empezar de nuevo: el ciclo dejado termina en el último día y el nuevo cuenta desde la semana 1 con la misma frecuencia', async () => {
+  const { slotsOn, missingDoses } = await import('../js/schedule.js');
+  const { m, a } = await mk('2026-12-18');
+  const text = '1 vez por semana';
+  const p = await m.addPlan(a.id, { mode: 'pendiente', name: 'Reta', substance: 'Retatrutida', productId: 'reta15', start: '2026-09-18',
+    phases: [ph(1, 4, 2, text), ph(5, 12, 4, text), ph(13, 24, 6, text)] });
+  await m.setFrequency(a.id, p.id, text, { kind: 'days', days: [5], perDay: 1, perWeek: null, times: ['21:30'], moments: [] });
+  for (const d of ['2026-11-13', '2026-11-20']) await m.addAdministration(a.id, { planId: p.id, date: d, time: '21:30', amount: 4, unit: 'mg', status: 'realizado', productId: 'reta15' });
+  await assert.rejects(() => m.restartCycle(a.id, p.id, '2026-11-01', '2026-11-20'), /último día/);
+  const np = await m.restartCycle(a.id, p.id, '2027-01-01', '2026-11-20');
+  const old = (await m.list('plans', a.id)).find((x) => x.id === p.id);
+  assert.ok(old.closed && old.end === '2026-11-20' && old.nextPlanId === np.id);
+  assert.match(old.notes, /Interrumpido: último día el 20\/11\/2026; ciclo nuevo desde el 01\/01\/2027/);
+  assert.equal(np.cycleNo, 2);
+  assert.equal(np.start, '2027-01-01');
+  assert.equal(slotsOn(np, '2027-01-01')[0].phase.amount, 2, 'semana 1 de tu protocolo');
+  assert.equal(slotsOn(np, '2027-01-01')[0].time, '21:30', 'conserva el viernes a las 21:30');
+  assert.equal(slotsOn(np, '2026-12-25').length, 0, 'antes de volver no hay tomas');
+  const admins = await m.list('administrations', a.id);
+  assert.equal(missingDoses(old, admins, '2026-12-18').filter((x) => x.date > '2026-11-20').length, 0, 'los viernes sin tomar después del último día no cuentan como olvidos');
+});

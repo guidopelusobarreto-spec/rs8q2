@@ -426,6 +426,20 @@ with sync_playwright() as p:
         ok('dermastamp: plan semanal los lunes por la noche, 0.75 mm, con tu ficha', 'Dermastamp' in t and 'lunes · Noche' in t and '0.75 mm' in t)
         go(page, f'#/historial?from={iso(mon)}&to={iso(mon)}'); page.wait_for_timeout(400)
         ok('dermastamp: la primera sesión queda registrada', 'Dermastamp' in page.inner_text('main'))
+        # lo deja y vuelve más tarde: «Empezar de nuevo (semana 1)»
+        go(page, '#/planes'); page.wait_for_timeout(400)
+        page.locator('main li', has_text='Dermastamp').filter(has_not_text='Cerrado').first.locator('a').first.click(); page.wait_for_timeout(500)
+        old_hash = page.evaluate('location.hash')
+        page.click('#restartBtn'); page.wait_for_timeout(300)
+        d = dlg(page)
+        ok('empezar de nuevo: propone como último día la última sesión registrada', d.locator('[name=last]').input_value() == iso(mon))
+        back = mon + dt.timedelta(days=28)
+        d.locator('[name=start]').fill(iso(back)); d.locator('button:has-text("Empezar de nuevo")').click(); page.wait_for_timeout(900)
+        t = page.inner_text('main'); new_hash = page.evaluate('location.hash')
+        ok('empezar de nuevo: abre el ciclo 2, que empieza en la semana 1', new_hash != old_hash and 'ciclo 2' in t and back.strftime('%d/%m/%Y') in t)
+        go(page, old_hash); page.wait_for_timeout(500)
+        t = page.inner_text('main')
+        ok('empezar de nuevo: el ciclo anterior queda cerrado con su historial', 'Reabrir' in t and 'Interrumpido: último día el' in t and 'Abrir el ciclo siguiente' in t)
     page.select_option('#profileSel', label='Ana'); page.wait_for_timeout(300)
 
     # tomas sin plan: el registro propone el plan y la previsión las reconoce
