@@ -14,22 +14,22 @@ const TABS = [
   ['', 'Hoy', I('<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16.5 9"/>'), ['', 'registro']],
   ['calendario', 'Calendario', I('<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'), ['calendario']],
   ['protocolos', 'Protocolos', I('<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M8.5 10h7M8.5 14h7M8.5 18h4"/>'), ['protocolos', 'planes', 'plan', 'biblioteca', 'ficha', 'texto', 'pct']],
-  ['historial', 'Progreso', I('<path d="M4 19h16"/><path d="M5 15l4-4 3 3 6-7"/>'), ['historial', 'peso', 'habitos', 'informes', 'incidencias', 'avisos']],
+  ['historial', 'Progreso', I('<path d="M4 19h16"/><path d="M5 15l4-4 3 3 6-7"/>'), ['historial', 'resumen', 'peso', 'habitos', 'informes', 'incidencias', 'avisos']],
   ['mas', 'Más', I('<circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>'), ['mas', 'recordatorios', 'catalogo', 'producto', 'perfiles', 'ajustes', 'acerca']],
 ];
 const SUB = {
   protocolos: [['protocolos', 'Cronograma'], ['planes', 'Planes'], ['biblioteca', 'Biblioteca'], ['pct', 'Postciclo']],
-  historial: [['historial', 'Historial'], ['peso', 'Peso'], ['habitos', 'Hábitos'], ['informes', 'Informes'], ['incidencias', 'Incidencias'], ['avisos', 'Avisos']],
+  historial: [['historial', 'Historial'], ['resumen', 'Resumen'], ['peso', 'Peso'], ['habitos', 'Hábitos'], ['informes', 'Informes'], ['incidencias', 'Incidencias'], ['avisos', 'Avisos']],
 };
 const SUB_OF = { plan: 'planes', ficha: 'biblioteca', texto: 'biblioteca' };
 const ROUTES = {
   '': H.hoy, registro: V1.registro, avisos: V1.panel, historial: V1.historial, catalogo: V1.catalogo, producto: V1.producto, perfiles: V1.perfiles,
   calendario: V2.calendario, planes: V2.planes, plan: V2.planDetalle, pct: V2.pct, recordatorios: V2.recordatorios, peso: V2.peso,
-  habitos: V2.habitos, biblioteca: V3.biblioteca, informes: V2.informes, incidencias: V2.incidencias, ajustes: V2.ajustes,
+  habitos: V2.habitos, biblioteca: V3.biblioteca, informes: V2.informes, resumen: V2.resumen, incidencias: V2.incidencias, ajustes: V2.ajustes,
   protocolos: H.protocolos, ficha: H.ficha, texto: H.texto, mas: H.mas, acerca: H.acerca,
 };
 
-export const APP_VERSION = 'v27 · 18-dic-2026'; // subir junto con CACHE en sw.js
+export const APP_VERSION = 'v28 · 18-dic-2026'; // subir junto con CACHE en sw.js
 export const ctx = { store: null, model: null, profileId: null, ui: null, locked: false, lastActive: Date.now() };
 
 async function loadUI() {

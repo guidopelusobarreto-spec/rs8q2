@@ -769,6 +769,38 @@ export class Model {
   }
 
   // ── informe 7/14/21/28 días (o cualquier periodo) ──
+  // Resumen de uso entre dos fechas (mes o año): qué tomaste, cuántas veces, cuánto en total, de la primera a la última toma,
+  // y los ciclos (planes, también cerrados) con su duración real. Solo cuentan las tomas hechas (realizado / retrasado), por su fecha real.
+  async usageSummary(profileId, { from, to }) {
+    must(isDate(from) && isDate(to) && from <= to, 'Periodo no válido');
+    const [plans, admins, products] = [await this.list('plans', profileId), await this.list('administrations', profileId), await this.products()];
+    const done = admins.filter((a) => ['realizado', 'retrasado'].includes(a.status));
+    const planOf = new Map(plans.map((p) => [p.id, p]));
+    const nameOf = (a) => planOf.get(a.planId)?.substance || products.find((x) => x.id === a.productId)?.substance || a.productId || '—';
+    const add = (o, a) => { o.doses++; const n = Number(a.amount); if (a.amount !== '' && a.amount != null && Number.isFinite(n)) { const u = a.unit || ''; o.totals[u] = (o.totals[u] || 0) + n; } };
+    const subs = new Map();
+    for (const a of done.filter((x) => x.date >= from && x.date <= to).sort((x, y) => (x.date + (x.time || '')).localeCompare(y.date + (y.time || '')))) {
+      const k = nameOf(a);
+      if (!subs.has(k)) subs.set(k, { name: k, doses: 0, totals: {}, first: a.date, last: a.date, months: {} });
+      const o = subs.get(k); add(o, a); o.last = a.date;
+      const mo = a.date.slice(0, 7); o.months[mo] ||= { doses: 0, totals: {} }; add(o.months[mo], a);
+    }
+    for (const o of subs.values()) o.days = diffDays(o.first, o.last) + 1;
+    const cycles = [];
+    for (const p of plans) {
+      const mine = done.filter((a) => a.planId === p.id).map((a) => a.date).sort();
+      const realEnd = p.closed ? (p.end || mine[mine.length - 1] || p.start) : null;
+      if (p.start > to || (realEnd && realEnd < from) || (!p.closed && !mine.length && p.start > this.today())) continue;
+      const c = { planId: p.id, name: p.name || p.substance || '', substance: p.substance || products.find((x) => x.id === p.productId)?.substance || '', cycleNo: p.cycleNo || 1,
+        start: p.start, end: realEnd, closed: !!p.closed, interrupted: /Interrumpido/.test(p.notes || ''), doses: 0, totals: {},
+        first: mine[0] || '', last: mine[mine.length - 1] || '' };
+      for (const a of done.filter((x) => x.planId === p.id)) add(c, a);
+      c.days = diffDays(p.start, realEnd || this.today()) + 1;
+      cycles.push(c);
+    }
+    cycles.sort((x, y) => x.substance.localeCompare(y.substance) || x.start.localeCompare(y.start));
+    return { from, to, substances: [...subs.values()].sort((x, y) => x.name.localeCompare(y.name)), cycles };
+  }
   async report(profileId, { start, days, planId }) {
     const profile = await this._profile(profileId);
     const plan = planId ? await this.store.get('plans', planId) : null;

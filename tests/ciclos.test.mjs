@@ -266,3 +266,24 @@ test('empezar de nuevo: el ciclo dejado termina en el último día y el nuevo cu
   const admins = await m.list('administrations', a.id);
   assert.equal(missingDoses(old, admins, '2026-12-18').filter((x) => x.date > '2026-11-20').length, 0, 'los viernes sin tomar después del último día no cuentan como olvidos');
 });
+
+test('resumen de uso: por año y por mes, con el ciclo interrumpido y su duración real', async () => {
+  const { m, a } = await mk('2026-12-18');
+  const text = '1 vez por semana';
+  const p = await m.addPlan(a.id, { mode: 'pendiente', name: 'Reta', substance: 'Retatrutida', productId: 'reta15', start: '2026-09-18', phases: [ph(1, 4, 2, text), ph(5, 12, 4, text)] });
+  const fridays = ['2026-09-18', '2026-09-25', '2026-10-02', '2026-10-09', '2026-10-16', '2026-10-23', '2026-10-30', '2026-11-06', '2026-11-13', '2026-11-20'];
+  for (const [i, d] of fridays.entries()) await m.addAdministration(a.id, { planId: p.id, date: d, time: '21:30', amount: i < 4 ? 2 : 4, unit: 'mg', status: 'realizado', productId: 'reta15' });
+  await m.addAdministration(a.id, { planId: p.id, date: '2026-11-27', time: '21:30', amount: 4, unit: 'mg', status: 'cancelado', productId: 'reta15' });
+  await m.restartCycle(a.id, p.id, '2027-01-01', '2026-11-20');
+  const y = await m.usageSummary(a.id, { from: '2026-01-01', to: '2026-12-31' });
+  const r = y.substances.find((x) => x.name === 'Retatrutida');
+  assert.deepEqual([r.doses, r.totals.mg, r.first, r.last, r.days], [10, 32, '2026-09-18', '2026-11-20', 64]);
+  assert.deepEqual(Object.fromEntries(Object.entries(r.months).map(([k, v]) => [k, [v.doses, v.totals.mg]])), { '2026-09': [2, 4], '2026-10': [5, 16], '2026-11': [3, 12] });
+  assert.equal(y.cycles.length, 1, 'el ciclo 2 aún no ha empezado');
+  assert.deepEqual([y.cycles[0].start, y.cycles[0].end, y.cycles[0].days, y.cycles[0].interrupted, y.cycles[0].doses], ['2026-09-18', '2026-11-20', 64, true, 10]);
+  const nov = await m.usageSummary(a.id, { from: '2026-11-01', to: '2026-11-30' });
+  assert.deepEqual([nov.substances[0].doses, nov.substances[0].totals.mg, nov.substances[0].days], [3, 12, 15]);
+  const dic = await m.usageSummary(a.id, { from: '2026-12-01', to: '2026-12-31' });
+  assert.equal(dic.substances.length, 0);
+  assert.equal(dic.cycles.length, 0, 'terminado el 20-11: no sale en diciembre');
+});

@@ -12,7 +12,7 @@ No es un dispositivo médico. No propone cantidades, pautas, protocolos postcicl
 5. **Ajustes → Bloqueo con PIN** y haz copias periódicas en **Ajustes → Copia de seguridad**.
 
 ## Pantallas
-Barra inferior con 5 pestañas: **Hoy** (tomas del día según los protocolos, con Hecho / Más tarde / Omitir / Otra cantidad), **Calendario** (tomas previstas, registradas y sin registro), **Protocolos** (cronograma por semanas con cumplimiento, planes, biblioteca con fichas maquetadas y texto original como documento, postciclo), **Progreso** (historial, peso, hábitos, informes, incidencias, avisos) y **Más**.
+Barra inferior con 5 pestañas: **Hoy** (tomas del día según los protocolos, con Hecho / Más tarde / Omitir / Otra cantidad), **Calendario** (tomas previstas, registradas y sin registro), **Protocolos** (cronograma por semanas con cumplimiento, planes, biblioteca con fichas maquetadas y texto original como documento, postciclo), **Progreso** (historial, resumen de uso por mes y por año con la duración de cada ciclo, peso, hábitos, informes, incidencias, avisos) y **Más**.
 
 La frecuencia de cada fase se lee del texto escrito por el usuario («3 veces por semana (lunes, miércoles y viernes)») y se muestra al lado; si se entiende mal, se corrige en el plan sin cambiar el texto.
 
@@ -42,8 +42,8 @@ La frecuencia de cada fase se lee del texto escrito por el usuario («3 veces po
 - `js/views1.js`, `js/views2.js`, `js/ui.js`, `js/notify.js` — interfaz, PIN, notificaciones, .ics
 
 ## Pruebas
-- `npm test` — 79 pruebas de la lógica (Node 22, sin dependencias); 3 necesitan `LIB_FILE=<biblioteca.json>`.
-- `LIB_FILE=<biblioteca.json> python3 -I tests/e2e.py http://localhost:8765/` — 171 comprobaciones de aceptación (con la biblioteca v7; LIB_FILE_PREV=<v4> añade la prueba de «Tu protocolo ha cambiado») en Chromium (Playwright), a 320 y 360 px.
+- `npm test` — 80 pruebas de la lógica (Node 22, sin dependencias); 3 necesitan `LIB_FILE=<biblioteca.json>`.
+- `LIB_FILE=<biblioteca.json> python3 -I tests/e2e.py http://localhost:8765/` — 175 comprobaciones de aceptación (con la biblioteca v7; LIB_FILE_PREV=<v4> añade la prueba de «Tu protocolo ha cambiado») en Chromium (Playwright), a 320 y 360 px.
 - `python3 -I tests/e2e_red_lenta.py .` — arranque con la red a 8 s (debe abrir en menos de 6 s).
 - `python3 -I tests/e2e_actualizacion.py .` — con «Cache-Control: max-age=600» (como GitHub Pages), una versión nueva se ve al volver a abrir la app.
 

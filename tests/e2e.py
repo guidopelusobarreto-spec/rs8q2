@@ -440,6 +440,14 @@ with sync_playwright() as p:
         go(page, old_hash); page.wait_for_timeout(500)
         t = page.inner_text('main')
         ok('empezar de nuevo: el ciclo anterior queda cerrado con su historial', 'Reabrir' in t and 'Interrumpido: último día el' in t and 'Abrir el ciclo siguiente' in t)
+        # resumen de uso: qué tomó y cuánto tiempo, por mes y por año (los ciclos cerrados siguen ahí)
+        go(page, f'#/resumen?y={mon.year}&m={mon.month}'); page.wait_for_timeout(600)
+        rs, rc = page.inner_text('#rsubs'), page.inner_text('#rcyc')
+        ok('resumen del mes: el dermastamp con su toma y su duración', 'Dermastamp' in rs and '1 toma' in rs and '0,75 mm' in rs and '1 día de la primera a la última toma' in rs)
+        ok('resumen del mes: el ciclo interrumpido sigue con su duración', 'Interrumpido' in rc and 'Dermastamp' in rc)
+        go(page, f'#/resumen?y={mon.year}'); page.wait_for_timeout(600)
+        ok('resumen del año: mes a mes', 'Mes a mes' in page.inner_text('main') and 'Dermastamp' in page.inner_text('main'))
+        ok('resumen: pestaña en Progreso', page.locator('a[href="#/resumen"]').count() >= 1)
     page.select_option('#profileSel', label='Ana'); page.wait_for_timeout(300)
 
     # tomas sin plan: el registro propone el plan y la previsión las reconoce

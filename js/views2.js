@@ -456,6 +456,37 @@ export async function informes(view, r, ctx) {
   $('#csv').addEventListener('click', async () => { const c = $('#csvColl').value; const csv = await m.exportCSV(c, ctx.profileId); if (!csv) return toast('No hay datos en esa sección'); download(`${c}-${slug}-${todayISO()}.csv`, csv, 'text/csv;charset=utf-8'); });
 }
 
+// ── Resumen de uso: qué tomaste y cuánto tiempo, por mes o por año ──
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+export const lapse = (d) => { const w = Math.floor(d / 7), r = d % 7, dd = (n) => `${n} día${n === 1 ? '' : 's'}`; return w ? `${w} semana${w === 1 ? '' : 's'}${r ? ` y ${dd(r)}` : ''}` : dd(d); };
+const totalsText = (t) => Object.entries(t).map(([u, n]) => `${fmtNum(n)} ${u}`.trim()).join(' + ') || '—';
+const nTomas = (n) => `${n} ${n === 1 ? 'toma' : 'tomas'}`;
+export async function resumen(view, r, ctx) {
+  const m = ctx.model, t = todayISO(), q = r.query;
+  const y = Number(q.y) || Number(t.slice(0, 4)), mo = Number(q.m) || null;
+  const from = mo ? `${y}-${String(mo).padStart(2, '0')}-01` : `${y}-01-01`;
+  const to = mo ? `${y}-${String(mo).padStart(2, '0')}-${String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, '0')}` : `${y}-12-31`;
+  const s = await m.usageSummary(ctx.profileId, { from, to });
+  const admins = await m.list('administrations', ctx.profileId), labels = await m.planLabels(await m.list('plans', ctx.profileId));
+  const years = [...new Set([...admins.map((a) => Number(String(a.date).slice(0, 4))).filter(Boolean), Number(t.slice(0, 4))])].sort((a, b) => b - a);
+  const per = mo ? `${MESES[mo - 1]} de ${y}` : `${y}`;
+  const subsHTML = s.substances.length ? `<ul class="plain">${s.substances.map((o) => `<li><strong>${esc(o.name)}</strong> · ${nTomas(o.doses)} · ${esc(totalsText(o.totals))}<br><span class="small">${fmtDate(o.first)} – ${fmtDate(o.last)} · ${esc(lapse(o.days))} de la primera a la última toma</span></li>`).join('')}</ul>` : '<p class="muted">Sin tomas registradas en este periodo.</p>';
+  const months = mo ? [] : [...new Set(s.substances.flatMap((o) => Object.keys(o.months)))].sort();
+  const monthsHTML = months.length ? `<div class="card"><h2 style="margin-top:0">Mes a mes</h2>${months.map((k) => `<h3>${MESES[Number(k.slice(5)) - 1]}</h3><ul class="plain">${s.substances.filter((o) => o.months[k]).map((o) => `<li>${esc(o.name)} · ${nTomas(o.months[k].doses)} · ${esc(totalsText(o.months[k].totals))}</li>`).join('')}</ul>`).join('')}</div>` : '';
+  const cname = (c) => { const l = labels.get(c.planId) || c.name || c.substance; return c.cycleNo > 1 && !/ciclo \d+/.test(l) ? `${l} · ciclo ${c.cycleNo}` : l; };
+  const cyc = s.cycles.length ? `<ul class="plain">${s.cycles.map((c) => `<li><a href="#/plan/${c.planId}"><strong>${esc(cname(c))}</strong></a> <span class="badge">${c.closed ? (c.interrupted ? 'Interrumpido' : 'Cerrado') : 'En curso'}</span>
+      <br><span class="small">${fmtDate(c.start)} – ${c.end ? fmtDate(c.end) : 'hoy'} · ${esc(lapse(c.days))} · ${nTomas(c.doses)} · ${esc(totalsText(c.totals))}</span></li>`).join('')}</ul>` : '<p class="muted">Ningún ciclo en este periodo.</p>';
+  view.innerHTML = `<h1>Resumen de uso</h1>
+    <form class="card noprint" id="rflt"><div class="grid">${field('Año', `<select name="y">${years.map((v) => opt(String(v), String(v), String(y))).join('')}</select>`)}
+      ${field('Mes', `<select name="m"><option value="">Todo el año</option>${MESES.map((n, i) => opt(String(i + 1), n, String(mo || ''))).join('')}</select>`)}</div>
+      <p class="row"><button>Ver</button><button type="button" id="rprint" class="sec">Imprimir / guardar PDF</button></p></form>
+    <div class="card" id="rsubs"><h2 style="margin-top:0">Qué tomaste · ${esc(per)}</h2>${subsHTML}<p class="small muted">Cuentan las tomas marcadas como hechas, por el día en que las tomaste.</p></div>
+    ${monthsHTML}
+    <div class="card" id="rcyc"><h2 style="margin-top:0">Ciclos</h2>${cyc}<p class="small muted">Duración: del inicio del ciclo a su último día (o hasta hoy si sigue en curso). Los ciclos cerrados no se borran: siguen en Protocolos → Planes con sus tomas.</p></div>`;
+  $('#rflt').addEventListener('submit', (e) => { e.preventDefault(); const d = readForm(e.target); location.hash = '#/resumen?' + new URLSearchParams(Object.entries(d).filter(([, v]) => v)).toString(); });
+  $('#rprint').addEventListener('click', () => window.print());
+}
+
 // ── Incidencias ──
 export async function incidencias(view, r, ctx) {
   const m = ctx.model;
