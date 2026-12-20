@@ -360,3 +360,30 @@ test('v30: recordatorios de un ciclo ya cerrado con «Empezar de nuevo» antes d
   assert.equal(rems.length, 2);
   assert.deepEqual(rems.map((x) => [x.startDate, x.endDate]).sort(), [['2026-09-18', '2026-11-20'], ['2027-01-01', '']]);
 });
+
+test('Kisspeptin: corregir cantidades registradas, terminar el ciclo antes y ciclo siguiente de 6 semanas con 200 mcg', async () => {
+  const { slotsOn } = await import('../js/schedule.js');
+  const { m, a } = await mk('2026-12-20');
+  const p = await m.addPlan(a.id, { mode: 'duracion', name: 'Kiss', start: '2026-11-12', duration: 6, durationUnit: 'semanas', productId: 'kiss10', substance: 'Kisspeptin-10',
+    rest: { n: 4, unit: 'semanas' }, repeat: false, phases: [ph(1, 6, 150, '1 vez cada 2 días, a las 21:30')] });
+  const ids = [];
+  for (const d of ['2026-11-12', '2026-11-14', '2026-11-16', '2026-11-18']) ids.push((await m.addAdministration(a.id, { planId: p.id, productId: 'kiss10', date: d, time: '21:30', amount: 150, unit: 'mcg', status: 'realizado' })).admin.id);
+  assert.equal(await m.correctAmounts(a.id, ids.slice(2), '200'), 2);
+  assert.deepEqual((await m.list('administrations', a.id)).sort((x, y) => x.date.localeCompare(y.date)).map((x) => x.amount), [150, 150, 200, 200]);
+  await assert.rejects(() => m.correctAmounts(a.id, ids, '0'), /Cantidad no válida/);
+  await m.adjustPhase(a.id, p.id, { fromWeek: 1, amount: 200 });
+  await assert.rejects(() => m.finishCycle(a.id, p.id, '2026-12-21'), /entre el inicio del ciclo y hoy/);
+  await m.finishCycle(a.id, p.id, '2026-12-19');
+  const q = (await m.list('plans', a.id)).find((x) => x.id === p.id);
+  assert.equal(planEnd(q), '2026-12-19');
+  assert.match(q.notes, /Ciclo terminado el 19\/12\/2026 \(previsto: 23\/12\/2026\)/);
+  const rw = restWindow(q, '2026-12-20');
+  assert.deepEqual([rw.from, rw.to, rw.restart], ['2026-12-20', '2027-01-16', '2027-01-17']);
+  assert.equal(slotsOn(q, '2026-12-20').length, 0, 'después del último día no hay tomas');
+  const np = await m.startNextCycle(a.id, p.id, '2027-01-17');
+  assert.equal(np.end, '');
+  assert.equal(planEnd(np), '2027-02-27', '6 semanas, como tu protocolo');
+  assert.equal(np.phases[0].amount, 200);
+  assert.doesNotMatch(np.notes || '', /Ciclo terminado/);
+  assert.equal(slotsOn(np, '2027-01-17')[0].phase.amount, 200);
+});

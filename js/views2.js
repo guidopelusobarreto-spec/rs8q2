@@ -154,7 +154,7 @@ export async function planDetalle(view, r, ctx) {
       <dt>Fuente</dt><dd>${esc(p.source || '—')}</dd><dt>Introducido por</dt><dd>${esc(p.enteredBy || '—')}</dd><dt>Registrado</dt><dd>${new Date(p.createdAt).toLocaleString('es-ES')}</dd></dl>
       <div class="row noprint" style="margin-top:.6rem"><button id="edit" class="sec">Editar</button>${lastReview ? `<button id="rev" class="sec">Marcar revisión del ${fmtDate(lastReview)} como hecha</button>` : ''}<button id="close" class="sec">${p.closed ? 'Reabrir' : 'Cerrar plan'}</button>
       <a class="btn sec" href="#/pct?ciclo=${p.id}">Seguimiento postciclo</a>
-      <button id="startBtn" class="sec">Fecha de inicio${sibs.length > 1 ? ' del protocolo' : ''}</button>${p.closed || p.nextPlanId ? '' : '<button id="restartBtn" class="sec">Empezar de nuevo (semana 1)</button>'}${p.start < t ? '<button id="backBtn" class="sec">Días anteriores</button>' : ''}${p.closed ? '' : '<button id="switchBtn" class="sec">Cambiar de protocolo</button><button id="icsBtn" class="sec">Avisos en Fossify</button>'}</div>
+      <button id="startBtn" class="sec">Fecha de inicio${sibs.length > 1 ? ' del protocolo' : ''}</button>${p.closed || p.nextPlanId ? '' : '<button id="restartBtn" class="sec">Empezar de nuevo (semana 1)</button>'}${!p.closed && p.rest?.n > 0 ? '<button id="finishBtn" class="sec">Terminar el ciclo</button>' : ''}<button id="fixAmtBtn" class="sec">Corregir cantidades registradas</button>${p.start < t ? '<button id="backBtn" class="sec">Días anteriores</button>' : ''}${p.closed ? '' : '<button id="switchBtn" class="sec">Cambiar de protocolo</button><button id="icsBtn" class="sec">Avisos en Fossify</button>'}</div>
       ${p.trackFrom ? `<p class="small">El cumplimiento cuenta desde el ${fmtDate(p.trackFrom)}.</p>` : ''}
       ${p.history?.length ? `<details><summary>Historial de modificaciones (${p.history.length})</summary><ul class="small">${p.history.map((h) => `<li>${new Date(h.at).toLocaleString('es-ES')}: ${h.changes.map((c) => esc(c.field)).join(', ')}</li>`).join('')}</ul></details>` : ''}</div>
     ${protoHTML ? `<div class="card" id="protocolo"><h2 style="margin-top:0">Tu protocolo (guía)</h2>${protoHTML}</div>` : ''}
@@ -232,6 +232,38 @@ export async function planDetalle(view, r, ctx) {
       ${field('Último día que lo tomaste', inp('last', done, 'type="date"'))}<p class="small muted">Hasta ese día el calendario lo sigue mostrando como antes. Déjalo vacío si no quieres que aparezca.</p>
       <div class="row"><button class="ok">Cerrar plan</button><button type="button" class="ghost" data-close>Cancelar</button></div></form>`, {
       onSubmit: async (d) => { await m.closePlan(ctx.profileId, p.id, true, d.last || ''); return true; },
+    });
+    if (ok) planDetalle(view, r, ctx);
+  });
+  const doneOf = () => admins.filter((a) => ['realizado', 'retrasado'].includes(a.status) && belongsTo(a, p)).sort((x, y) => (x.date + (x.time || '')).localeCompare(y.date + (y.time || '')));
+  // Terminaste el ciclo en otro día del previsto: el descanso de tu protocolo empieza al día siguiente.
+  $('#finishBtn')?.addEventListener('click', async () => {
+    const last = doneOf().pop()?.date || '';
+    const ok = await dialog(`<form><h2>Terminar el ciclo</h2>
+      <p class="small">El ciclo termina el último día que lo tomaste y al día siguiente empieza el descanso de tu protocolo (${esc(restText(p.rest))}). Al acabar el descanso, la app te pregunta si empiezas otro ciclo, como siempre.</p>
+      ${field('Último día que lo tomaste', inp('last', last, 'type="date" required'))}
+      <div class="row"><button class="ok">Terminar el ciclo</button><button type="button" class="ghost" data-close>Cancelar</button></div></form>`, {
+      onSubmit: async (d) => { await m.finishCycle(ctx.profileId, p.id, d.last); return true; },
+    });
+    if (ok) { const np = (await m.list('plans', ctx.profileId)).find((x) => x.id === p.id), rw = restWindow(np, todayISO()); toast(rw ? `Descanso del ${fmtDate(rw.from)} al ${fmtDate(rw.to)}` : 'Ciclo terminado'); planDetalle(view, r, ctx); }
+  });
+  // Cantidades registradas que no eran las reales (p. ej. «Hecho» guardó la del plan y te pusiste otra).
+  $('#fixAmtBtn')?.addEventListener('click', async () => {
+    const list = doneOf();
+    if (!list.length) return toast('Este plan no tiene tomas registradas');
+    const unit = list.find((a) => a.unit)?.unit || p.phases?.[0]?.unit || '', single = (p.phases || []).length === 1;
+    const ok = await dialog(`<form><h2>Corregir cantidades registradas</h2>
+      <p class="small">Marca las tomas que fueron de otra cantidad y escribe la correcta. Cada cambio queda anotado en la auditoría.</p>
+      <fieldset><legend>Tomas (${list.length})</legend>${list.map((a) => `<label class="check"><input type="checkbox" name="sel" value="${esc(a.id)}" data-multi checked>${esc(fmtDate(a.date))}${a.time ? ' · ' + esc(a.time) : ''} · ${esc(a.amount != null && a.amount !== '' ? fmtNum(a.amount) + ' ' + (a.unit || unit) : 'sin cantidad')}</label>`).join('')}</fieldset>
+      ${field(`Cantidad correcta${unit ? ` (${esc(unit)})` : ''}`, inp('amount', '', 'inputmode="decimal" required'))}
+      ${single ? `<label class="check"><input type="checkbox" name="plan">Usar también esta cantidad en el plan (el ciclo siguiente la copia)</label>` : '<p class="small muted">Para cambiar la cantidad del plan, usa «Cambiar cantidad» en sus fases.</p>'}
+      <div class="row"><button class="ok">Corregir</button><button type="button" class="ghost" data-close>Cancelar</button></div></form>`, {
+      onSubmit: async (d) => {
+        const n = await m.correctAmounts(ctx.profileId, d.sel || [], String(d.amount).replace(',', '.'));
+        if (d.plan && single) await m.adjustPhase(ctx.profileId, p.id, { fromWeek: p.phases[0].fromWeek, amount: String(d.amount).replace(',', '.') });
+        toast(`${n} ${n === 1 ? 'toma corregida' : 'tomas corregidas'}`);
+        return true;
+      },
     });
     if (ok) planDetalle(view, r, ctx);
   });

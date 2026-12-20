@@ -474,10 +474,34 @@ export class Model {
   // Ciclo siguiente: copia del plan (fases, frecuencia corregida, notas, descanso) desde «start»; el anterior se cierra.
   async _nextCycle(profileId, p, start) {
     const nm = String(p.name || '').replace(/ · ciclo \d+$/, ''), n = (p.cycleNo || 1) + 1;
-    const np = await this.addPlan(profileId, { ...p, name: nm ? `${nm} · ciclo ${n}` : '', start, end: p.end ? addDays(start, diffDays(p.start, p.end)) : '', cycleNo: n });
+    // Con duración (p. ej. 6 semanas), el ciclo nuevo dura lo de tu protocolo aunque este terminara antes («Terminar el ciclo»).
+    const hasDur = p.duration != null && p.duration !== '' && Number(p.duration) > 0;
+    const notes = String(p.notes || '').split('\n').filter((l) => !/^(Ciclo terminado el|Interrumpido:|Ciclo nuevo desde)/.test(l)).join('\n');
+    const np = await this.addPlan(profileId, { ...p, name: nm ? `${nm} · ciclo ${n}` : '', start, end: hasDur ? '' : p.end ? addDays(start, diffDays(p.start, p.end)) : '', cycleNo: n, notes });
     await this.updatePlan(profileId, np.id, { freqOverrides: p.freqOverrides || {}, guideNotes: p.guideNotes || [] });
     await this.updatePlan(profileId, p.id, { nextPlanId: np.id, closed: true });
     return this.store.get('plans', np.id);
+  }
+  // Terminar el ciclo en tu último día real (antes o después de lo previsto): el descanso de tu protocolo empieza al día siguiente
+  // y, al acabar, la app pregunta si empiezas otro ciclo (como siempre). El plan sigue abierto hasta entonces.
+  async finishCycle(profileId, planId, lastDay) {
+    const p = await this._plan(profileId, planId);
+    must(!p.closed, 'Este plan ya está cerrado');
+    must(isDate(lastDay) && lastDay >= p.start && lastDay <= this.today(), 'El último día tiene que estar entre el inicio del ciclo y hoy');
+    const was = planEnd(p);
+    return this.updatePlan(profileId, planId, { end: lastDay, notes: [p.notes, `Ciclo terminado el ${esD(lastDay)}${was && was !== lastDay ? ` (previsto: ${esD(was)})` : ''}`].filter(Boolean).join('\n') });
+  }
+  // Corregir la cantidad de varias tomas ya registradas (p. ej. te pusiste 200 mcg y quedó 150). Cada cambio queda en la auditoría.
+  async correctAmounts(profileId, ids, amount) {
+    const a = num(amount);
+    must(a != null && !Number.isNaN(a) && a > 0, 'Cantidad no válida');
+    must(Array.isArray(ids) && ids.length, 'Marca al menos una toma');
+    for (const id of ids) {
+      const x = await this.store.get('administrations', id);
+      must(x && x.profileId === profileId, 'Toma inexistente o de otro perfil');
+      if (Number(x.amount) !== a) await this.updateAdministration(profileId, id, { amount: a });
+    }
+    return ids.length;
   }
   // No seguir con el ciclo: el plan se cierra y deja de avisar. Queda en el historial.
   async stopCycle(profileId, planId) {
