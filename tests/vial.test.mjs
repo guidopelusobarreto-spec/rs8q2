@@ -181,3 +181,28 @@ test('Fossify: un ciclo que acaba en su fecha no provoca envíos', async () => {
   for (const d of ['2026-04-28', '2026-04-30', '2026-05-12', '2026-05-20']) { at(d); assert.equal((await syncCalendar(ctx, { deliver })).changed, false, d); }
   assert.equal(n, 1);
 });
+
+test('Fossify: lo descargado y no abierto se vuelve a mandar hasta confirmarlo', async () => {
+  const { syncCalendar, calendarPending, calendarOpened } = await import('../js/ajustes.js');
+  const { m, a } = await mk('2026-04-10');
+  const ctx = { model: m, store: m.store, profileId: a.id }, sent = [], deliver = async (ics, base) => { sent.push(ics); return { shared: false, name: `${base}_${sent.length}.ics` }; };
+  const at = (d) => { m.now = () => new Date(`${d}T12:00:00`); m.today = () => d; };
+  at('2026-04-10');
+  const p = await m.addPlan(a.id, { mode: 'duracion', name: 'Uno', start: '2026-04-01', duration: 4, durationUnit: 'semanas', rest: { n: 2, unit: 'semanas' }, productId: 'bpc5', phases: [ph(1, 4, 100, null, 'mcg', '1 vez al día a las 21:30')] });
+  await syncCalendar(ctx, { deliver }); await calendarOpened(ctx);
+  assert.equal(await calendarPending(ctx), null);
+  at('2026-05-01'); await m.finishCycle(a.id, p.id, '2026-04-25'); await syncCalendar(ctx, { deliver });
+  const n = (x) => (x.match(/PAPELERA/g) || []).length, first = n(sent[1]);
+  assert.ok(first >= 5, 'tomas y avisos del fin antiguo');
+  const pen = await calendarPending(ctx);
+  assert.equal(pen.name, 'avisos_tomas_2.ics'); assert.deepEqual(pen.check.map((x) => x.d), ['2026-04-25', '2026-05-09']);
+  await syncCalendar(ctx, { deliver, force: true });
+  assert.equal(n(sent[2]), first, 'sin confirmar: las correcciones van otra vez');
+  await calendarOpened(ctx); await syncCalendar(ctx, { deliver, force: true });
+  assert.equal(n(sent[3]), 0, 'confirmado: ya no');
+  // Estado que dejó la v34: corrección marcada como enviada, sin «carry» ni «tidied», y el archivo sin abrir.
+  const reg = await ctx.store.get('settings', 'icsReg'), r = reg.byProfile[a.id]; delete r.carry; delete r.tidied; delete r.pending; r.tidy = { [p.id]: '2026-04-25' }; await ctx.store.put('settings', reg);
+  await syncCalendar(ctx, { deliver, force: true });
+  assert.match(sent[4], /🗑 Libre — 🔁 Mañana termina el descanso: BPC-157\. Decide si empiezas otro ciclo el 13\/05\/2026/, 'también el aviso futuro del fin antiguo');
+  assert.equal(n(sent[4]), first);
+});

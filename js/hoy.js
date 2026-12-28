@@ -2,7 +2,7 @@
 import { esc, $, $$, toast, dialog, fmtDate, field, inp } from './ui.js';
 import { todayISO, planEnd, planBaseEnd, diffDays, addDays, planWeek, pausedOn, pausesOf, notesFor, restWindow, restText } from './model.js';
 import { pauseText, pauseDialog, resumeDialog } from './pausas.js';
-import { feelChip, feelDialog, guideBox, startDialog, guideContext, guideHTML, switchDialog, pendingDoses, reviewDialog, quickDialog, calendarDialog, calendarAuto, calendarUntil, syncCalendar, finishDialog } from './ajustes.js';
+import { feelChip, feelDialog, guideBox, startDialog, guideContext, guideHTML, switchDialog, pendingDoses, reviewDialog, quickDialog, calendarDialog, calendarAuto, calendarUntil, calendarPending, openInFossify, syncCalendar, finishDialog } from './ajustes.js';
 import { vialBox, vialDialog, doseVolume, uiText } from './vial.js';
 import { MOMENTS, scheduleText, amountText, adherence, totalWeeks, substanceWeek, substanceWeekText, realAmount, doneWhen, demandWarnings } from './schedule.js';
 import { fmtDoc, fichaHTML, splitFichas, cleanInline } from './text.js';
@@ -92,7 +92,8 @@ export async function hoy(view, r, ctx) {
   const pend = !embed && date === t ? await pendingDoses(ctx, plans) : [];
   // Avisos de Fossify a punto de acabarse (si los actualizas automáticamente).
   const icsUntil = !embed && date === t && (await calendarAuto(ctx)) ? await calendarUntil(ctx) : '';
-  const icsHTML = icsUntil ? `<div class="alert info pend-banner">Tus avisos en Fossify llegan hasta el ${esc(fmtDate(icsUntil))}. <button class="sec slim" id="icsMore">Actualizar</button></div>` : '';
+  const icsPend = !embed && date === t ? await calendarPending(ctx) : null;
+  const icsHTML = icsPend ? `<div class="alert info pend-banner">Tienes avisos descargados sin abrir en Fossify. <button class="sec slim" id="icsOpen">Cómo abrirlos</button></div>` : icsUntil ? `<div class="alert info pend-banner">Tus avisos en Fossify llegan hasta el ${esc(fmtDate(icsUntil))}. <button class="sec slim" id="icsMore">Actualizar</button></div>` : '';
   const head = `<div class="today-head"><h1>${date === t ? 'Hoy' : esc(longDate(date).replace(/^./, (c) => c.toUpperCase()))}</h1>
       ${ag.slots.length ? `<span class="chip ${doneN === ag.slots.length ? 'ok' : ''}">${doneN} de ${ag.slots.length} hechas</span>` : ''}</div>
     <div class="daynav noprint"><a class="btn sec slim" href="#/?d=${addDays(date, -1)}" aria-label="Día anterior">‹</a><span class="muted">${esc(longDate(date))}</span>${date !== t ? '<a class="btn sec slim" href="#/">Hoy</a>' : ''}<a class="btn sec slim" href="#/?d=${addDays(date, 1)}" aria-label="Día siguiente">›</a></div>`;
@@ -167,11 +168,12 @@ export async function hoy(view, r, ctx) {
   const again = () => hoy(view, r, ctx);
   const slot = (k) => ag.slots.find((s) => s.key === k);
   view.onclick = async (e) => {
-    const b = e.target.closest('button[data-do], button[data-undo], button[data-feel], button[data-quick], button[data-next], button[data-stop], button[data-vial], button[data-fin], button[data-ics], #pendBtn, #icsMore');
+    const b = e.target.closest('button[data-do], button[data-undo], button[data-feel], button[data-quick], button[data-next], button[data-stop], button[data-vial], button[data-fin], button[data-ics], #pendBtn, #icsMore, #icsOpen');
     if (!b) return;
     b.disabled = true;
     try {
-      if (b.id === 'icsMore') { const res = await syncCalendar(ctx, { force: true }); if (res?.name) toast(res.shared ? 'Elige Fossify Calendar' : `Descargado ${res.name}: ábrelo con Fossify`, 7000); return again(); }
+      if (b.id === 'icsMore') { const res = await syncCalendar(ctx, { force: true }); if (res?.name) await openInFossify(ctx); return again(); }
+      if (b.id === 'icsOpen') { await openInFossify(ctx); return again(); }
       if (b.id === 'pendBtn') { await reviewDialog(ctx, pend, L); return again(); }
       if (b.dataset.vial) { await vialDialog(ctx, plans.find((p) => p.id === b.dataset.vial)); return again(); }
       if ('ics' in b.dataset) { await calendarDialog(ctx); return again(); }

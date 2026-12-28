@@ -258,3 +258,4 @@ select.who { min-width: 0; } #vialBtn { flex: none; }
 @media (max-width: 420px) { header.top:has(#installBtn:not([hidden])) { gap: .2rem; } header.top:has(#installBtn:not([hidden])) #vialBtn span { display: none; }
   header.top:has(#installBtn:not([hidden])) .slim { padding: .2rem .45rem; } header.top:has(#installBtn:not([hidden])) select.who { padding: .2rem 1.2rem .2rem .55rem; } }
 @media (max-width: 340px) { .vial-table.water th, .vial-table.water td { padding: .4rem .2rem; font-size: .85rem; } }
+.fname { overflow-wrap: anywhere; }

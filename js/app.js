@@ -30,7 +30,7 @@ const ROUTES = {
   viales: VL.viales, protocolos: H.protocolos, ficha: H.ficha, texto: H.texto, mas: H.mas, acerca: H.acerca,
 };
 
-export const APP_VERSION = 'v34 · 28-dic-2026'; // subir junto con CACHE en sw.js
+export const APP_VERSION = 'v35 · 28-dic-2026'; // subir junto con CACHE en sw.js
 export const ctx = { store: null, model: null, profileId: null, ui: null, locked: false, lastActive: Date.now() };
 
 async function loadUI() {
@@ -137,7 +137,9 @@ async function init() {
         const A = await import('./ajustes.js');
         if (!(await A.calendarAuto(ctx))) return;
         const r = await A.syncCalendar(ctx);
-        if (r?.name) toast(r.shared ? 'Avisos actualizados: elige Fossify Calendar' : `Avisos actualizados (${r.name}): ábrelo con Fossify Calendar`, 7000);
+        if (!r?.name) return;
+        // Si tienes otra ventana abierta no se interrumpe: queda el aviso en Hoy.
+        if ($('#dlg').open) toast('Avisos de Fossify descargados: ábrelos desde Hoy', 7000); else { await A.openInFossify(ctx); render(); }
       } catch (e) { console.warn('Fossify', e); }
     }, 1500);
   };

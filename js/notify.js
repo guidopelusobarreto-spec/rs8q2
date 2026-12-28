@@ -135,12 +135,13 @@ export function eventsToICS(events, lastModified = new Date()) {
   lines.push('END:VCALENDAR');
   return lines.join('\r\n') + '\r\n';
 }
-// Entrega: compartir el archivo si el navegador lo permite; si no, descarga con nombre único (Android muestra «Descarga completada · Abrir»).
+// Entrega: en Android, siempre descarga con nombre único («Descarga completada · Abrir»): Fossify solo recibe archivos con «Abrir», no con «Compartir».
+// En otros sistemas, compartir si el navegador lo permite.
 export async function deliverICS(ics, base) {
   const now = new Date(), name = `${base}_${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}.ics`;
   try {
     const file = new File([ics], name, { type: 'text/calendar' });
-    if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }); return { shared: true, name }; }
+    if (!/Android/i.test(navigator.userAgent) && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }); return { shared: true, name }; }
   } catch (e) { if (e?.name === 'AbortError') return null; }
   const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
   const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();

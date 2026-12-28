@@ -347,7 +347,7 @@ export function calendarEvents(plans, labelOf = (p) => p.name || 'plan', today =
 }
 // Un ciclo que terminó antes de lo previsto (o cuyo fin se corrigió a un día pasado) puede haber dejado en Fossify tomas y avisos
 // posteriores a su fin real. Compara lo previsto con lo que toca ahora, desde el día siguiente al fin hasta ayer (máx. 12 semanas):
-// lo que sobra se cancela y los bloques compartidos se reescriben sin esa sustancia.
+// lo que sobra se cancela y los bloques compartidos se reescriben sin esa sustancia. De hoy en adelante, solo los avisos del ciclo viejo.
 const cutDay = (p) => (p.closed ? p.lastDay || '' : restWindow(p) ? planEnd(p) : '') || '';
 const plannedEnd = (p) => { const x = String(p.notes || '').match(/previsto: (\d{2})\/(\d{2})\/(\d{4})/); return x ? `${x[3]}-${x[2]}-${x[1]}` : ''; };
 export function staleEvents(plans, labelOf, today, off = [], done = {}) {
@@ -360,7 +360,7 @@ export function staleEvents(plans, labelOf, today, off = [], done = {}) {
     const now = new Map(calendarEvents(plans, labelOf, from, off).map((e) => [e.uid, e]));
     for (const e of calendarEvents([{ ...p, closed: false, end: plannedEnd(p) }], labelOf, from)) {
       const d = toISODate(e.start), n = now.get(e.uid);
-      if (d < from || d >= today || (n && n.title === e.title)) continue;
+      if (d < from || (n && n.title === e.title) || (d >= today && (n || !e.uid.includes('-ciclo-')))) continue;
       out.set(e.uid, n ? { ...n, alarms: [] } : { ...e, cancel: true });
     }
   }
@@ -378,7 +378,9 @@ export async function syncCalendar(ctx, { force = false, deliver = deliverICS } 
   const cur = Object.fromEntries(ev.map((e) => [e.uid, { s: e.start.toISOString(), t: e.title }]));
   const gone = Object.entries(prev).filter(([u, v]) => !cur[u] && new Date(v.s) > now).map(([u, v]) => ({ uid: u, start: new Date(v.s), minutes: 15, title: v.t, cancel: true }));
   // Solo si ya se había enviado algo antes, y una vez por cada fecha de fin.
-  const stale = staleEvents(plans, labelOf, m.today(), cfg.off || [], reg.byProfile[pid]?.tidy || {}), tidy = reg.byProfile[pid] ? stale.events : [];
+  const stale = staleEvents(plans, labelOf, m.today(), cfg.off || [], reg.byProfile[pid]?.tidied || {}), tidy = reg.byProfile[pid] ? stale.events : [];
+  // Correcciones de envíos anteriores que aún no has confirmado como importados: van otra vez (la web no puede saber si abriste el archivo).
+  const carry = (reg.byProfile[pid]?.carry || []).filter((x) => !cur[x.uid]).map((x) => ({ ...x, start: new Date(x.start) }));
   // Cambio = algo que ya estaba en Fossify se quita o se mueve, o aparece una toma nueva dentro de lo ya enviado.
   // (Que el horizonte avance con los días no cuenta: para eso está «Actualizar» en Hoy.)
   // Lo ya cubierto: hasta 4 semanas desde el último envío (el horizonte mínimo de cualquier plan).
@@ -387,13 +389,43 @@ export async function syncCalendar(ctx, { force = false, deliver = deliverICS } 
   if (!force && !changed) return { changed: false };
   if (!ev.length && !gone.length && !tidy.length) return { changed: false, empty: true };
   const lm = Math.max(m.now().getTime(), (reg.lm || 0) + 1000); // LAST-MODIFIED siempre creciente
-  const res = await deliver(eventsToICS([...ev, ...gone, ...tidy], new Date(lm)), 'avisos_tomas');
+  const fixes = [...new Map([...carry, ...tidy, ...gone].map((e) => [e.uid, e])).values()];
+  const res = await deliver(eventsToICS([...ev, ...fixes], new Date(lm)), 'avisos_tomas');
   if (!res) return { changed: true, cancelled: true };
   const lastEv = ev[ev.length - 1]?.start;
-  reg.byProfile[pid] = { items: cur, covered: addDays(m.today(), 28), until: lastEv ? toISODate(lastEv) : '', tidy: { ...reg.byProfile[pid]?.tidy, ...stale.cuts } };
+  reg.byProfile[pid] = { items: cur, covered: addDays(m.today(), 28), until: lastEv ? toISODate(lastEv) : '', tidied: { ...reg.byProfile[pid]?.tidied, ...stale.cuts },
+    pending: res.name, check: ev.filter((e) => e.uid.includes('-ciclo-')).slice(0, 4).map((e) => ({ d: toISODate(e.start), t: e.title })),
+    carry: fixes.map((e) => ({ ...e, start: e.start.toISOString() })) };
   reg.lm = lm;
   await ctx.store.put('settings', reg);
   return { changed: true, ...res, n: ev.length, gone: gone.length + tidy.filter((e) => e.cancel).length };
+}
+// Archivo descargado y sin confirmar que se abrió en Fossify: { name, check }.
+export async function calendarPending(ctx) {
+  const r = (await ctx.store.get('settings', 'icsReg'))?.byProfile?.[ctx.profileId];
+  return r?.pending ? { name: r.pending, check: r.check || [] } : null;
+}
+export async function calendarOpened(ctx) {
+  const reg = await ctx.store.get('settings', 'icsReg'), r = reg?.byProfile?.[ctx.profileId];
+  if (r) { r.pending = ''; r.carry = []; await ctx.store.put('settings', reg); }
+}
+// Lo que falta tras la descarga. Fossify no lee el archivo hasta que lo abres con él.
+export async function openInFossify(ctx) {
+  const p = await calendarPending(ctx);
+  if (!p) return false;
+  let again = false;
+  const ok = await dialog(`<form><h2>Falta abrirlo en Fossify</h2>
+    <p>El archivo está descargado, pero <strong>Fossify no cambia nada hasta que lo abras</strong>.</p>
+    <ol><li>Toca «Descarga completada», o ve a <strong>Archivos → Descargas</strong>, y abre<br><strong class="fname">${esc(p.name)}</strong></li>
+      <li>Elige <strong>Fossify Calendar</strong>.</li><li>Sale «Importar eventos»: pulsa <strong>Aceptar</strong>, sin marcar la casilla.</li></ol>
+    <p class="small muted">¿No te deja elegir Fossify? Abre Fossify → Ajustes → «Importar eventos desde un archivo .ics» y elige ese archivo.</p>
+    ${p.check.length ? `<div class="guide"><p><strong>Después, en Fossify verás:</strong></p><ul>${p.check.map((x) => `<li>${esc(fmtDate(x.d))}: ${esc(x.t)}</li>`).join('')}</ul></div>` : ''}
+    <div class="row"><button class="ok">Ya lo importé</button><button type="button" class="sec" id="icsAgain">Descargar otra vez</button><button type="button" class="ghost" data-close>Luego</button></div></form>`, {
+    onOpen: (d) => d.querySelector('#icsAgain').addEventListener('click', () => { again = true; d.querySelector('[data-close]').click(); }),
+    onSubmit: async () => { await calendarOpened(ctx); return true; },
+  });
+  if (again) { await syncCalendar(ctx, { force: true }); return openInFossify(ctx); }
+  return !!ok;
 }
 // Si los avisos enviados se acaban en menos de una semana y tus planes siguen después: fecha del último aviso enviado (si no, '').
 export async function calendarUntil(ctx) {
@@ -440,7 +472,7 @@ export async function calendarDialog(ctx) {
     ${free.map(dayBox).join('')}
     ${otherTxt.length ? `<p class="small muted">Sin día fijo, no se avisan: ${otherTxt.map(esc).join(' · ')}.</p>` : ''}
     <label class="check"><input type="checkbox" name="auto" ${cfg.auto || !cfg.saved ? 'checked' : ''}>Actualizar Fossify automáticamente cuando cambie un plan</label>
-    <ol class="small"><li>Pulsa <strong>Enviar a Fossify</strong>.</li><li>Elige <strong>Fossify Calendar</strong> (o abre la descarga: «Descarga completada · Abrir») e importa.</li></ol>
+    <ol class="small"><li>Pulsa <strong>Enviar a Fossify</strong>.</li><li>Abre el archivo descargado con <strong>Fossify Calendar</strong> y acepta.</li></ol>
     <p class="small muted">Si cambias un plan, se actualizan los mismos eventos (no se duplican). Los que ya no tocan se vacían y pasan a la categoría PAPELERA (01/01/2000), sin alarma; si quieres borrarlos del todo, hazlo desde los ajustes de Fossify donde se gestionan los tipos de evento.</p>
     <div class="row"><button class="ok">Enviar a Fossify</button><button type="button" class="ghost" data-close>Cancelar</button></div></form>`, {
     onSubmit: async (d) => {
@@ -457,6 +489,6 @@ export async function calendarDialog(ctx) {
   });
   if (!ok) return false;
   if (out?.empty) toast('No hay tomas con día fijo a partir de hoy');
-  else if (out?.name) toast(out.shared ? 'Enviado: elige Fossify Calendar' : `Descargado ${out.name}: ábrelo con Fossify Calendar`, 7000);
+  else if (out?.name) await openInFossify(ctx);
   return true;
 }

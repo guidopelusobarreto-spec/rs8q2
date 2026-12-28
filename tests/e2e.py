@@ -629,6 +629,9 @@ with sync_playwright() as p:
     if not (reta and all(fri)): print('DBG', [(_hours(x)[0], _re.search(r'SUMMARY:([^\r]*)', x).group(1)) for x in reta])
     same = [k for k in (tuple(_hours(x)[0][:2]) for x in blocks)]
     ok('Fossify: un solo bloque por día y hora (las tomas de la misma hora van juntas)', len(same) == len(set(same)))
+    page.wait_for_timeout(500); t = dlg(page).inner_text()
+    ok('Fossify: tras descargar explica que falta abrirlo y nombra el archivo', 'Falta abrirlo en Fossify' in t and name in t and 'Descargas' in t)
+    dlg(page).locator('button:has-text("Ya lo importé")').click(); page.wait_for_timeout(300)
     # cambiar el plan (quitar su pausa) → se manda solo el archivo actualizado, con los mismos UID y marca mayor
     with page.expect_download(timeout=8000) as dl2:
         page.locator('[data-unpause]').last.click(); page.wait_for_timeout(300)
@@ -638,6 +641,8 @@ with sync_playwright() as p:
     uids1, uids2 = set(_re.findall(r'UID:(\S+)', ics)), set(_re.findall(r'UID:(\S+)', ics2))
     sums = lambda t: set(_re.findall(r'UID:(\S+)[\s\S]*?SUMMARY:([^\r]*)', t))
     ok(f'Fossify: al cambiar el plan se actualiza solo, sin duplicar ({len(uids2)} eventos, {len(uids1 & uids2)} ya enviados, {len(sums(ics2) - sums(ics))} cambiados)', lm2 > lm1 and uids1 <= uids2 and len(sums(ics2) - sums(ics)) > 0)
+    page.wait_for_timeout(500); ok('Fossify: el envío automático también lo explica', 'Falta abrirlo en Fossify' in dlg(page).inner_text())
+    dlg(page).locator('button:has-text("Luego")').click(); page.wait_for_timeout(300)
     # pausa desde mañana → lo que ya no toca pasa a PAPELERA (01/01/2000) sin alarma
     page.locator('#pause').click(); page.wait_for_timeout(300)
     d = dlg(page); d.locator('[name=from]').fill(iso(today + dt.timedelta(days=1)))
@@ -646,6 +651,11 @@ with sync_playwright() as p:
     ics3 = open(dl3.value.path(), encoding='utf-8', newline='').read()
     trash = [x for x in ics3.split('BEGIN:VEVENT') if 'CATEGORIES:PAPELERA' in x]
     ok(f'Fossify: pausa → {len(trash)} avisos a PAPELERA sin alarma', trash and all('DTSTART:20000101T000000' in x and 'VALARM' not in x for x in trash))
+    page.wait_for_timeout(500); dlg(page).locator('button:has-text("Luego")').click(); page.wait_for_timeout(300)
+    here = page.evaluate('location.hash'); go(page, '#/'); page.wait_for_timeout(400)
+    ok('Fossify: sin confirmar, queda un aviso en Hoy', page.locator('#icsOpen').count() == 1)
+    page.click('#icsOpen'); page.wait_for_timeout(300); dlg(page).locator('button:has-text("Ya lo importé")').click(); page.wait_for_timeout(500)
+    ok('Fossify: al confirmar, el aviso desaparece', page.locator('#icsOpen').count() == 0); go(page, here)
 
     # importador de texto
     go(page, '#/planes'); page.wait_for_timeout(200); page.click('#imp')
