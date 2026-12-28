@@ -110,7 +110,7 @@ test('biblioteca nueva: no ofrece deshacer una cantidad que ajustaste tú', asyn
   const [p] = await m.applyTemplate(a.id, 'k', { start: '2026-12-01', duration: 6 });
   await m.adjustPhase(a.id, p.id, { fromWeek: 1, amount: 130 });
   assert.equal((await load(lib(100))).length, 0);
-  const ch = await load(lib(100));
+  const ch = await load(lib(80));
   assert.deepEqual([ch.length, ch[0].adjusted], [1, true], 'si el protocolo cambia de verdad, se ofrece sin marcar');
 });
 
