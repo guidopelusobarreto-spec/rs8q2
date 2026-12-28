@@ -329,9 +329,10 @@ export function calendarEvents(plans, labelOf = (p) => p.name || 'plan', today =
     }
     const rw = restWindow(p, today);
     if (rw && end) {
-      const add = (d, title) => { if (d >= today) ev.push({ uid: `${p.id}-ciclo-${d}`, ...hourBlock(d, '10:00'), title, desc: 'Aviso de tu ciclo (app Registro de sustancias).' }); };
+      // El fin se manda aunque ya haya pasado (sin alarma), mientras dura el descanso: así queda en el calendario.
+      const add = (d, title, past = false) => { if (d >= today || past) ev.push({ uid: `${p.id}-ciclo-${d}`, ...hourBlock(d, '10:00'), ...(d < today ? { alarms: [] } : {}), title, desc: 'Aviso de tu ciclo (app Registro de sustancias).' }); };
       add(addDays(end, -1), `⏳ Mañana termina el ciclo: ${labelOf(p)}`);
-      add(end, `🏁 Hoy termina el ciclo: ${labelOf(p)}. Descanso hasta el ${fmtDate(rw.to)}`);
+      add(end, `🏁 Fin del ciclo: ${labelOf(p)}. Descanso hasta el ${fmtDate(rw.to)}`, today <= rw.to);
       add(rw.to, `🔁 Mañana termina el descanso: ${labelOf(p)}. Decide si empiezas otro ciclo el ${fmtDate(rw.restart)}`);
     }
   }
@@ -344,32 +345,55 @@ export function calendarEvents(plans, labelOf = (p) => p.name || 'plan', today =
   }
   return ev.sort((a, b) => a.start - b.start || a.uid.localeCompare(b.uid));
 }
+// Un ciclo que terminó antes de lo previsto (o cuyo fin se corrigió a un día pasado) puede haber dejado en Fossify tomas y avisos
+// posteriores a su fin real. Compara lo previsto con lo que toca ahora, desde el día siguiente al fin hasta ayer (máx. 12 semanas):
+// lo que sobra se cancela y los bloques compartidos se reescriben sin esa sustancia.
+const cutDay = (p) => (p.closed ? p.lastDay || '' : restWindow(p) ? planEnd(p) : '') || '';
+const plannedEnd = (p) => { const x = String(p.notes || '').match(/previsto: (\d{2})\/(\d{2})\/(\d{4})/); return x ? `${x[3]}-${x[2]}-${x[1]}` : ''; };
+export function staleEvents(plans, labelOf, today, off = [], done = {}) {
+  const out = new Map(), cuts = {};
+  for (const p of plans) {
+    const cut = cutDay(p), from = cut && addDays(cut, 1);
+    if (!cut || from >= today || cut < addDays(today, -84) || off.includes(icsKey(p))) continue;
+    cuts[p.id] = cut;
+    if (done[p.id] === cut) continue;
+    const now = new Map(calendarEvents(plans, labelOf, from, off).map((e) => [e.uid, e]));
+    for (const e of calendarEvents([{ ...p, closed: false, end: plannedEnd(p) }], labelOf, from)) {
+      const d = toISODate(e.start), n = now.get(e.uid);
+      if (d < from || d >= today || (n && n.title === e.title)) continue;
+      out.set(e.uid, n ? { ...n, alarms: [] } : { ...e, cancel: true });
+    }
+  }
+  return { events: [...out.values()], cuts };
+}
 const icsCfg = async (ctx) => (await ctx.store.get('settings', 'icsCfg')) || { id: 'icsCfg', auto: false, off: [], saved: false };
 // Exporta a Fossify los avisos de la persona activa. Solo si algo cambió (o force). Lo que ya no toca se manda como «🗑 BORRAR» sin alarma.
 export async function syncCalendar(ctx, { force = false, deliver = deliverICS } = {}) {
   const m = ctx.model, pid = ctx.profileId;
   if (!pid) return { changed: false };
   const plans = await m.list('plans', pid), labels = await m.planLabels(plans), cfg = await icsCfg(ctx);
-  const ev = calendarEvents(plans, (p) => labels.get(p.id) || p.name || 'plan', m.today(), cfg.off || []);
+  const labelOf = (p) => labels.get(p.id) || p.name || 'plan', ev = calendarEvents(plans, labelOf, m.today(), cfg.off || []);
   const reg = (await ctx.store.get('settings', 'icsReg')) || { id: 'icsReg', byProfile: {}, lm: 0 };
   const prev = reg.byProfile[pid]?.items || {}, now = m.now();
   const cur = Object.fromEntries(ev.map((e) => [e.uid, { s: e.start.toISOString(), t: e.title }]));
   const gone = Object.entries(prev).filter(([u, v]) => !cur[u] && new Date(v.s) > now).map(([u, v]) => ({ uid: u, start: new Date(v.s), minutes: 15, title: v.t, cancel: true }));
+  // Solo si ya se había enviado algo antes, y una vez por cada fecha de fin.
+  const stale = staleEvents(plans, labelOf, m.today(), cfg.off || [], reg.byProfile[pid]?.tidy || {}), tidy = reg.byProfile[pid] ? stale.events : [];
   // Cambio = algo que ya estaba en Fossify se quita o se mueve, o aparece una toma nueva dentro de lo ya enviado.
   // (Que el horizonte avance con los días no cuenta: para eso está «Actualizar» en Hoy.)
   // Lo ya cubierto: hasta 4 semanas desde el último envío (el horizonte mínimo de cualquier plan).
   const covered = reg.byProfile[pid]?.covered ? new Date(`${reg.byProfile[pid].covered}T00:00:00`) : null;
-  const changed = gone.length > 0 || ev.some((e) => (prev[e.uid] ? prev[e.uid].s !== cur[e.uid].s || prev[e.uid].t !== cur[e.uid].t : !covered || e.start < covered));
+  const changed = gone.length > 0 || tidy.length > 0 || ev.some((e) => (prev[e.uid] ? prev[e.uid].s !== cur[e.uid].s || prev[e.uid].t !== cur[e.uid].t : !covered || e.start < covered));
   if (!force && !changed) return { changed: false };
-  if (!ev.length && !gone.length) return { changed: false, empty: true };
+  if (!ev.length && !gone.length && !tidy.length) return { changed: false, empty: true };
   const lm = Math.max(m.now().getTime(), (reg.lm || 0) + 1000); // LAST-MODIFIED siempre creciente
-  const res = await deliver(eventsToICS([...ev, ...gone], new Date(lm)), 'avisos_tomas');
+  const res = await deliver(eventsToICS([...ev, ...gone, ...tidy], new Date(lm)), 'avisos_tomas');
   if (!res) return { changed: true, cancelled: true };
   const lastEv = ev[ev.length - 1]?.start;
-  reg.byProfile[pid] = { items: cur, covered: addDays(m.today(), 28), until: lastEv ? toISODate(lastEv) : '' };
+  reg.byProfile[pid] = { items: cur, covered: addDays(m.today(), 28), until: lastEv ? toISODate(lastEv) : '', tidy: { ...reg.byProfile[pid]?.tidy, ...stale.cuts } };
   reg.lm = lm;
   await ctx.store.put('settings', reg);
-  return { changed: true, ...res, n: ev.length, gone: gone.length };
+  return { changed: true, ...res, n: ev.length, gone: gone.length + tidy.filter((e) => e.cancel).length };
 }
 // Si los avisos enviados se acaban en menos de una semana y tus planes siguen después: fecha del último aviso enviado (si no, '').
 export async function calendarUntil(ctx) {
@@ -411,7 +435,7 @@ export async function calendarDialog(ctx) {
   const otherTxt = free.flatMap((f) => [...new Set(f.nd.flatMap((x) => x.other))].map((o) => `${f.l}: «${o}»`));
   let out = null;
   const ok = await dialog(`<form><h2>Avisos en Fossify Calendar</h2>
-    <p class="small">Cada toma con día fijo y los avisos de fin de ciclo y de descanso. Cada aviso ocupa la hora entera (por ejemplo, de 21:00 a 22:00) y las tomas de la misma hora van juntas en un solo bloque; la alarma suena a la hora exacta de cada toma. Fossify los guarda en su propio tipo de evento, «TOMAS», que puedes ocultar.</p>
+    <p class="small">Cada toma con día fijo, el fin de cada ciclo y la vuelta tras el descanso. Cada aviso ocupa la hora entera (por ejemplo, de 21:00 a 22:00) y las tomas de la misma hora van juntas en un solo bloque; la alarma suena a la hora exacta de cada toma. Fossify los guarda en su propio tipo de evento, «TOMAS», que puedes ocultar.</p>
     <fieldset><legend>¿De qué quieres aviso?</legend>${keys.map(([k, l]) => `<label class="check"><input type="checkbox" name="on" value="${esc(k)}" data-multi ${(cfg.off || []).includes(k) ? '' : 'checked'}>${esc(l)}</label>`).join('')}</fieldset>
     ${free.map(dayBox).join('')}
     ${otherTxt.length ? `<p class="small muted">Sin día fijo, no se avisan: ${otherTxt.map(esc).join(' · ')}.</p>` : ''}

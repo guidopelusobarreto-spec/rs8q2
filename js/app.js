@@ -30,7 +30,7 @@ const ROUTES = {
   viales: VL.viales, protocolos: H.protocolos, ficha: H.ficha, texto: H.texto, mas: H.mas, acerca: H.acerca,
 };
 
-export const APP_VERSION = 'v33 · 28-dic-2026'; // subir junto con CACHE en sw.js
+export const APP_VERSION = 'v34 · 28-dic-2026'; // subir junto con CACHE en sw.js
 export const ctx = { store: null, model: null, profileId: null, ui: null, locked: false, lastActive: Date.now() };
 
 async function loadUI() {

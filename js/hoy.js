@@ -156,7 +156,8 @@ export async function hoy(view, r, ctx) {
       ${date <= rw.to ? `<p class="freq wk">Descanso: día ${diffDays(rw.from, date) + 1} de ${rw.days}</p>
         <p class="freq">Según tu protocolo puedes volver el ${esc(fmtDate(rw.restart))}${p.repeat ? ' (el ciclo nuevo empieza solo)' : ''}.</p>${!p.repeat && date === rw.to ? ask(p, rw.restart) : ''}`
         : `<p class="freq">Descanso terminado el ${esc(fmtDate(rw.to))}.</p>${ask(p, date)}`}
-      <p class="freq">El ciclo terminó el ${esc(fmtDate(planEnd(p)))}. <button class="link" data-fin="${p.id}">¿Fue otro día? Corregir</button></p></div>`).join('');
+      <p class="freq">El ciclo terminó el ${esc(fmtDate(planEnd(p)))}. <button class="link" data-fin="${p.id}">¿Fue otro día? Corregir</button></p>
+      <p class="freq"><button class="link" data-ics>Poner el fin y la vuelta en Fossify</button></p></div>`).join('');
   const pendHTML = pend.length ? `<div class="alert aviso pend-banner"><strong>Tienes ${pend.length} ${pend.length === 1 ? 'toma prevista' : 'tomas previstas'} sin registrar</strong> desde el ${esc(fmtDate(pend[0].date))}. <button class="sec slim" id="pendBtn">Revisar</button></div>` : '';
   const nothing = !ag.slots.length && !ag.weekly.length && !ag.demand.length && !ag.interval.length && !ag.unknown.length && !paused.length && !resting.length;
   view.innerHTML = (embed ? '' : head + pendHTML + icsHTML + runsHTML) + (pausedHTML ? `<h2 class="grp">En pausa</h2>${pausedHTML}` : '') + (restHTML ? `<h2 class="grp">En descanso</h2>${restHTML}` : '') + (nothing ? `<div class="card empty"><p>Nada previsto ${date === t ? 'hoy' : 'este día'}.</p><p><a href="#/biblioteca">Aplicar un protocolo</a></p></div>` : '')
@@ -166,13 +167,14 @@ export async function hoy(view, r, ctx) {
   const again = () => hoy(view, r, ctx);
   const slot = (k) => ag.slots.find((s) => s.key === k);
   view.onclick = async (e) => {
-    const b = e.target.closest('button[data-do], button[data-undo], button[data-feel], button[data-quick], button[data-next], button[data-stop], button[data-vial], button[data-fin], #pendBtn, #icsMore');
+    const b = e.target.closest('button[data-do], button[data-undo], button[data-feel], button[data-quick], button[data-next], button[data-stop], button[data-vial], button[data-fin], button[data-ics], #pendBtn, #icsMore');
     if (!b) return;
     b.disabled = true;
     try {
       if (b.id === 'icsMore') { const res = await syncCalendar(ctx, { force: true }); if (res?.name) toast(res.shared ? 'Elige Fossify Calendar' : `Descargado ${res.name}: ábrelo con Fossify`, 7000); return again(); }
       if (b.id === 'pendBtn') { await reviewDialog(ctx, pend, L); return again(); }
       if (b.dataset.vial) { await vialDialog(ctx, plans.find((p) => p.id === b.dataset.vial)); return again(); }
+      if ('ics' in b.dataset) { await calendarDialog(ctx); return again(); }
       if (b.dataset.fin) { const p = plans.find((x) => x.id === b.dataset.fin); await finishDialog(ctx, p, L(p)); return again(); }
       if (b.dataset.quick) { await quickDialog(ctx, date, plans, L); return again(); }
       if (b.dataset.next) { const st = b.dataset.start || date; await m.startNextCycle(pid, b.dataset.next, st); toast(st > date ? `Ciclo nuevo desde el ${fmtDate(st)}` : 'Ciclo nuevo empezado'); return again(); }

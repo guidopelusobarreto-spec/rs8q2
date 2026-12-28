@@ -142,3 +142,42 @@ test('viales: tomas que caben antes de caducar y lo que se tira', async () => {
   assert.deepEqual([l[0].key, l[0].sel.id, l[0].from, l[0].rows.map((x) => x.amount)], ['retatrutida', 'reta30', 'plan', [1, 3]]);
   assert.ok(l.every((g) => g.vials.every((p) => p.unitContent > 0)) && !l.some((g) => /cosm/i.test(g.name)));
 });
+
+test('Fossify: un fin de ciclo corregido a un día ya pasado se manda sin alarma y se quita lo que quedó después', async () => {
+  const { syncCalendar } = await import('../js/ajustes.js');
+  const { m, a } = await mk('2026-04-10');
+  const ctx = { model: m, store: m.store, profileId: a.id }, sent = [], deliver = async (ics, base) => { sent.push(ics); return { shared: false, name: base }; };
+  const at = (d) => { m.now = () => new Date(`${d}T12:00:00`); m.today = () => d; };
+  at('2026-04-10');
+  const p = await m.addPlan(a.id, { mode: 'duracion', name: 'Uno', start: '2026-04-01', duration: 4, durationUnit: 'semanas', rest: { n: 2, unit: 'semanas' }, productId: 'bpc5', phases: [ph(1, 4, 100, null, 'mcg', '1 vez al día a las 21:30')] });
+  await m.addPlan(a.id, { mode: 'continuo', name: 'Dos', start: '2026-04-01', productId: 'tb5', phases: [ph(1, null, 2, null, 'mg', 'Lunes a las 21:00')] });
+  await syncCalendar(ctx, { deliver });
+  at('2026-05-01'); // fin previsto: 28/04; el real fue el 25/04
+  assert.equal((await syncCalendar(ctx, { deliver, force: false })).changed && sent.length > 2, false);
+  sent.length = 0;
+  await m.finishCycle(a.id, p.id, '2026-04-25');
+  const r = await syncCalendar(ctx, { deliver });
+  assert.ok(r.changed);
+  const ev = sent[0].split('BEGIN:VEVENT').slice(1), get = (re) => ev.filter((x) => re.test(x));
+  const fin = get(/🏁 Fin del ciclo: BPC-157\. Descanso hasta el 09\/05\/2026/);
+  assert.equal(fin.length, 1); assert.match(fin[0], /DTSTART:20260425T100000/); assert.ok(!fin[0].includes('VALARM'), 'ya pasó: sin alarma');
+  assert.equal(get(/🔁 Mañana termina el descanso: BPC-157/).filter((x) => /DTSTART:20260509T100000/.test(x)).length, 1);
+  const trash = get(/PAPELERA/).join('');
+  assert.ok(/🏁 Fin del ciclo: BPC-157/.test(trash) && /⏳ Mañana termina el ciclo: BPC-157/.test(trash), 'se quitan los avisos del fin antiguo');
+  assert.equal(get(/PAPELERA/).filter((x) => /💊 BPC-157/.test(x)).length, 2, 'tomas del 26 y el 28');
+  const shared = get(/DTSTART:20260427T210000/); // lunes: queda solo la otra sustancia
+  assert.equal(shared.length, 1); assert.ok(/💊 TB-500 2 mg/.test(shared[0]) && !shared[0].includes('BPC') && !shared[0].includes('VALARM'));
+  assert.equal((await syncCalendar(ctx, { deliver })).changed, false, 'una sola vez');
+  assert.equal(sent.length, 1);
+});
+test('Fossify: un ciclo que acaba en su fecha no provoca envíos', async () => {
+  const { syncCalendar } = await import('../js/ajustes.js');
+  const { m, a } = await mk('2026-04-10');
+  const ctx = { model: m, store: m.store, profileId: a.id }; let n = 0; const deliver = async (ics, base) => { n++; return { shared: false, name: base }; };
+  const at = (d) => { m.now = () => new Date(`${d}T12:00:00`); m.today = () => d; };
+  at('2026-04-10');
+  await m.addPlan(a.id, { mode: 'duracion', name: 'Uno', start: '2026-04-01', duration: 4, durationUnit: 'semanas', rest: { n: 2, unit: 'semanas' }, productId: 'bpc5', phases: [ph(1, 4, 100, null, 'mcg', '1 vez al día a las 21:30')] });
+  await syncCalendar(ctx, { deliver });
+  for (const d of ['2026-04-28', '2026-04-30', '2026-05-12', '2026-05-20']) { at(d); assert.equal((await syncCalendar(ctx, { deliver })).changed, false, d); }
+  assert.equal(n, 1);
+});
