@@ -3,6 +3,12 @@ import sys, os, json, datetime as dt
 from playwright.sync_api import sync_playwright, expect
 
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8765/'
+# Los «cambios preparados» que pueda traer la biblioteca se prueban aparte
+if os.environ.get('LIB_FILE'):
+    import tempfile
+    _lib = json.load(open(os.environ['LIB_FILE'], encoding='utf-8')); _lib.pop('cambios', None)
+    os.environ['LIB_FILE'] = tempfile.mkstemp(suffix='.json')[1]
+    json.dump(_lib, open(os.environ['LIB_FILE'], 'w', encoding='utf-8'), ensure_ascii=False)
 today = dt.date.today()
 iso = lambda d: d.isoformat()
 errors, results = [], []
@@ -563,9 +569,14 @@ with sync_playwright() as p:
     go(page, '#/planes'); page.wait_for_timeout(400)
     page.locator('main li', has_text='Kisspeptin').filter(has_not_text='Cerrado').first.locator('a').first.click(); page.wait_for_timeout(500)
     page.click('#finishBtn'); page.wait_for_timeout(300)
-    dlg(page).locator('[name=last]').fill(iso(today - dt.timedelta(days=10))); dlg(page).locator('button:has-text("Terminar el ciclo")').click(); page.wait_for_timeout(800)
+    dlg(page).locator('[name=last]').fill(iso(today - dt.timedelta(days=10)))
+    ok('fin del ciclo: enseña el descanso antes de guardar', iso(today + dt.timedelta(days=19)).split('-')[2] in dlg(page).locator('#finCalc').inner_text() and '4 semanas' in dlg(page).locator('#finCalc').inner_text())
+    dlg(page).locator('button:has-text("Guardar")').click(); page.wait_for_timeout(800)
     go(page, '#/'); page.wait_for_timeout(600)
     ok('terminar el ciclo: el descanso cuenta desde el día siguiente', 'Descanso: día 10 de 28' in page.locator('.dose.paused', has_text='Kisspeptin').inner_text())
+    page.locator('.dose.paused', has_text='Kisspeptin').locator('button[data-fin]').click(); page.wait_for_timeout(300)
+    dlg(page).locator('[name=last]').fill(iso(today - dt.timedelta(days=9))); dlg(page).locator('button:has-text("Guardar")').click(); page.wait_for_timeout(800)
+    ok('hoy: «¿Fue otro día? Corregir» cambia el fin del ciclo desde la tarjeta', 'Descanso: día 9 de 28' in page.locator('.dose.paused', has_text='Kisspeptin').inner_text())
     # descanso terminado hoy: la app propone empezar y pregunta; «No seguir» cierra el plan
     go(page, '#/biblioteca'); page.wait_for_timeout(400)
     page.locator('.tpl[data-id="kiss-h"] .apply').click(); page.wait_for_timeout(300)

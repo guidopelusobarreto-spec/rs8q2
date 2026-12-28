@@ -2,7 +2,8 @@
 import { esc, $, $$, opt, field, inp, toast, dialog, fmtDate, fmtNum, readForm, showErr, download, lineChart } from './ui.js';
 import { parseImportText, importPlans, parsePhaseLine, phaseText, PLAN_MODES, PCT_STATUS, PCT_UNDEFINED, REVIEW_DAYS, ADMIN_STATUS, FEEL, restWindow, restText, activeDay, dateOfActiveDay, planEnd, planBaseEnd, pausesOf, hasOpenPause, runSiblings, addDays, diffDays, todayISO, weightChange, toISODate } from './model.js';
 import { pauseText, pauseDialog, resumeDialog, removePauseDialog, editPauseDialog } from './pausas.js';
-import { notesList, noteDialog, feelTable, adjustDialog, startDialog, backfillDialog, guideContext, guideHTML, switchDialog, calendarDialog } from './ajustes.js';
+import { notesList, noteDialog, feelTable, adjustDialog, startDialog, backfillDialog, guideContext, guideHTML, switchDialog, calendarDialog, finishDialog } from './ajustes.js';
+import { vialCard, vialDialog } from './vial.js';
 import { COLLECTIONS } from './store.js';
 import { WHO_ACTIVITY, EMERGENCY } from './safety.js';
 import { productOptions, alertBox, dehydration, DEHYDRATION_TEXT, ruoBadge } from './views1.js';
@@ -134,29 +135,28 @@ export async function planDetalle(view, r, ctx) {
   const nextReview = p.reviewEveryDays > 0 ? dateOfActiveDay(p, (Math.floor(Math.max(act, 0) / p.reviewEveryDays) + 1) * p.reviewEveryDays) : null;
   const lastReview = p.reviewEveryDays > 0 && act >= p.reviewEveryDays ? dateOfActiveDay(p, Math.floor(act / p.reviewEveryDays) * p.reviewEveryDays) : null;
   view.innerHTML = `<p><a href="#/planes">← Ciclos y periodos</a></p><h1>${esc(p.name || PLAN_MODES[p.mode])}</h1>
+    <p class="noprint"><button id="goAct" class="sec">Corregir o cambiar algo ↓</button></p>
     ${prod?.research ? `<div class="ruo-banner">${esc(prod.substance)}: sustancia de investigación. Este seguimiento no es un protocolo validado.</div>` : ''}
     ${p.mode === 'continuo' ? '<div class="alert info">El seguimiento continuo organiza revisiones; no es una recomendación para continuar ninguna sustancia indefinidamente.</div>' : ''}
     ${(await m.alerts(ctx.profileId)).filter((a) => a.ref === p.id).map(alertBox).join('')}
-    <div class="card"><dl class="kv"><dt>Modalidad</dt><dd>${esc(PLAN_MODES[p.mode])}</dd><dt>Sustancia</dt><dd>${esc(prod?.substance || '—')}</dd>
+    <div class="card"><dl class="kv"><dt>Sustancia</dt><dd>${esc(prod?.substance || '—')}</dd><dt>Modalidad</dt><dd>${esc(PLAN_MODES[p.mode])}</dd>
       <dt>Semana actual</dt><dd>${(() => { const sw = substanceWeek(p, t), pz = pausesOf(p).find((x) => t >= x.from && (!x.to || t <= x.to));
         if (p.start > t) return `Empieza el ${fmtDate(p.start)}`;
         if (sw?.before) return `Empieza en la semana ${sw.week - sw.sub + 1} del protocolo (ahora: semana ${sw.week})`;
         if ((end && t > end) || sw?.after) return 'Terminado';
         return `<strong>${esc(substanceWeekText(sw))}</strong>${pz ? ' · en pausa' : ''}`; })()}</dd>
       ${p.cycleNo > 1 ? `<dt>Ciclo</dt><dd>${p.cycleNo}</dd>` : ''}
-      <dt>Descanso después</dt><dd>${p.rest ? `${esc(restText(p.rest))}${(() => { const rw = restWindow(p, t); return rw ? ` (del ${fmtDate(rw.from)} al ${fmtDate(rw.to)})` : ''; })()} · ${p.repeat ? 'el ciclo siguiente empieza solo' : 'al terminar te pregunta si sigues'}` : '—'}</dd>
       <dt>Inicio</dt><dd>${fmtDate(p.start)}</dd><dt>Fin</dt><dd>${end ? fmtDate(end) + (p.end ? '' : ' (calculado por duración)') : 'Sin fecha final registrada'}${shift ? `<br><span class="small">Incluye ${shift} ${shift === 1 ? 'día' : 'días'} de pausa (sin pausas: ${fmtDate(base)})${hasOpenPause(p) ? '. Provisional: supone que reanudas mañana' : ''}.</span>` : ''}</dd>
-      <dt>Cantidad del plan</dt><dd>${p.plannedAmount != null ? `${fmtNum(p.plannedAmount, 4)} ${esc(p.plannedUnit)}` : '—'}</dd><dt>Pauta anotada</dt><dd>${esc(p.scheduleNote || '—')}</dd>
+      <dt>Descanso después</dt><dd>${p.rest ? `${esc(restText(p.rest))}${(() => { const rw = restWindow(p, t); return rw ? ` (del ${fmtDate(rw.from)} al ${fmtDate(rw.to)})` : ''; })()} · ${p.repeat ? 'el ciclo siguiente empieza solo' : 'al terminar te pregunta si sigues'}` : '—'}</dd>
       <dt>Fases del protocolo</dt><dd>${p.phases?.length ? p.phases.map((f) => esc(phaseText(f))).join('<br>') : '—'}</dd>
-      <dt>Revisión periódica</dt><dd>${p.reviewEveryDays ? `cada ${p.reviewEveryDays} días · próxima ${fmtDate(nextReview)}` : '—'}</dd>
       ${p.nextPlanId ? `<dt>Ciclo siguiente</dt><dd><a href="#/plan/${esc(p.nextPlanId)}">Abrir el ciclo siguiente</a></dd>` : ''}
-      ${p.notes ? `<dt>Observaciones</dt><dd>${esc(p.notes).replace(/\n/g, '<br>')}</dd>` : ''}
-      <dt>Fuente</dt><dd>${esc(p.source || '—')}</dd><dt>Introducido por</dt><dd>${esc(p.enteredBy || '—')}</dd><dt>Registrado</dt><dd>${new Date(p.createdAt).toLocaleString('es-ES')}</dd></dl>
-      <div class="row noprint" style="margin-top:.6rem"><button id="edit" class="sec">Editar</button>${lastReview ? `<button id="rev" class="sec">Marcar revisión del ${fmtDate(lastReview)} como hecha</button>` : ''}<button id="close" class="sec">${p.closed ? 'Reabrir' : 'Cerrar plan'}</button>
-      <a class="btn sec" href="#/pct?ciclo=${p.id}">Seguimiento postciclo</a>
-      <button id="startBtn" class="sec">Fecha de inicio${sibs.length > 1 ? ' del protocolo' : ''}</button>${p.closed || p.nextPlanId ? '' : '<button id="restartBtn" class="sec">Empezar de nuevo (semana 1)</button>'}${!p.closed && p.rest?.n > 0 ? '<button id="finishBtn" class="sec">Terminar el ciclo</button>' : ''}<button id="fixAmtBtn" class="sec">Corregir cantidades registradas</button>${p.start < t ? '<button id="backBtn" class="sec">Días anteriores</button>' : ''}${p.closed ? '' : '<button id="switchBtn" class="sec">Cambiar de protocolo</button><button id="icsBtn" class="sec">Avisos en Fossify</button>'}</div>
-      ${p.trackFrom ? `<p class="small">El cumplimiento cuenta desde el ${fmtDate(p.trackFrom)}.</p>` : ''}
-      ${p.history?.length ? `<details><summary>Historial de modificaciones (${p.history.length})</summary><ul class="small">${p.history.map((h) => `<li>${new Date(h.at).toLocaleString('es-ES')}: ${h.changes.map((c) => esc(c.field)).join(', ')}</li>`).join('')}</ul></details>` : ''}</div>
+      ${p.notes ? `<dt>Observaciones</dt><dd>${esc(p.notes).replace(/\n/g, '<br>')}</dd>` : ''}</dl>
+      ${p.trackFrom ? `<p class="small">El cumplimiento cuenta desde el ${fmtDate(p.trackFrom)}.</p>` : ''}</div>
+    <div class="card noprint" id="acciones"><h2 style="margin-top:0">Qué quieres hacer</h2>
+      <h3>El ciclo</h3><div class="row">${p.nextPlanId || !(p.rest || end) ? '' : `<button id="finishBtn" class="sec">${end && t > end ? 'Corregir la fecha de fin' : 'Terminar el ciclo'}</button>`}<button id="startBtn" class="sec">Fecha de inicio${sibs.length > 1 ? ' del protocolo' : ''}</button>${p.closed || p.nextPlanId ? '' : '<button id="restartBtn" class="sec">Empezar de nuevo (semana 1)</button>'}${p.closed ? '' : '<button id="switchBtn" class="sec">Cambiar de protocolo</button>'}<button id="close" class="sec">${p.closed ? 'Reabrir' : 'Cerrar plan'}</button></div>
+      <h3>Las tomas</h3><div class="row"><button id="fixAmtBtn" class="sec">Corregir cantidades registradas</button>${p.start < t ? '<button id="backBtn" class="sec">Días anteriores</button>' : ''}</div>
+      <h3>Avisos y otros</h3><div class="row">${p.closed ? '' : '<button id="icsBtn" class="sec">Avisos en Fossify</button>'}<button id="edit" class="sec">Editar todos los datos</button>${lastReview ? `<button id="rev" class="sec">Marcar revisión del ${fmtDate(lastReview)} como hecha</button>` : ''}<a class="btn sec" href="#/pct?ciclo=${p.id}">Seguimiento postciclo</a></div></div>
+    ${p.vial || p.prep || /vial/i.test(prod?.form || '') ? vialCard(p, admins, t) : ''}
     ${protoHTML ? `<div class="card" id="protocolo"><h2 style="margin-top:0">Tu protocolo (guía)</h2>${protoHTML}</div>` : ''}
     ${pausesCard}
     <div class="card" id="notas"><h2 style="margin-top:0">Tus notas (guía)</h2><p class="small muted">Las escribes tú; salen en Hoy cuando toca (siempre, en unas semanas o durante una pausa).</p>
@@ -167,7 +167,13 @@ export async function planDetalle(view, r, ctx) {
       <ul class="plain">${p.phases.map((f, i) => { const sc = scheduleFor(p, f); return `<li><strong>${esc(phaseText(f))}</strong><br><span class="small">Se entiende: ${esc(scheduleText(sc))}${sc.overridden ? ' (corregido por ti)' : ''}${sc.notes.length ? ` · ${esc(sc.notes.join(' · '))}` : ''}</span>
         <div class="row noprint" style="margin-top:.3rem"><button class="sec slim" data-adj="${i}">Cambiar cantidad</button><button class="sec slim" data-freq="${i}">Corregir frecuencia</button></div></li>`; }).join('')}</ul></div>` : ''}
     <div class="card"><h2 style="margin-top:0">Revisiones</h2><div class="row">${REVIEW_DAYS.map((d) => `<a class="btn ${days === d ? '' : 'sec'}" href="#/plan/${p.id}?dias=${d}">${d} días (${fmtDate(dateOfActiveDay(p, d))})</a>`).join('')}</div>
-      ${rep ? reportHTML(rep, products) : '<p class="muted">Elige una revisión para ver el informe.</p>'}</div>`;
+      ${rep ? reportHTML(rep, products) : '<p class="muted">Elige una revisión para ver el informe.</p>'}</div>
+    <details class="card"><summary>Más datos del plan</summary><dl class="kv">
+      <dt>Cantidad del plan</dt><dd>${p.plannedAmount != null ? `${fmtNum(p.plannedAmount, 4)} ${esc(p.plannedUnit)}` : '—'}</dd><dt>Pauta anotada</dt><dd>${esc(p.scheduleNote || '—')}</dd>
+      <dt>Revisión periódica</dt><dd>${p.reviewEveryDays ? `cada ${p.reviewEveryDays} días · próxima ${fmtDate(nextReview)}` : '—'}</dd>
+      <dt>Fuente</dt><dd>${esc(p.source || '—')}</dd><dt>Introducido por</dt><dd>${esc(p.enteredBy || '—')}</dd><dt>Registrado</dt><dd>${new Date(p.createdAt).toLocaleString('es-ES')}</dd></dl>
+      ${p.history?.length ? `<details><summary>Historial de modificaciones (${p.history.length})</summary><ul class="small">${p.history.map((h) => `<li>${new Date(h.at).toLocaleString('es-ES')}: ${h.changes.map((c) => esc(c.field)).join(', ')}</li>`).join('')}</ul></details>` : ''}</details>`;
+  $('#goAct').addEventListener('click', () => $('#acciones').scrollIntoView({ behavior: 'smooth', block: 'start' }));
   $('#edit').addEventListener('click', async () => {
     const ok = await dialog(`<form><h2>Editar plan</h2>${planForm(products, p)}<div class="row"><button>Guardar</button><button type="button" class="sec" data-close>Cancelar</button></div></form>`, {
       onSubmit: (d) => { const x = planData(d); for (const k of ['duration', 'plannedAmount', 'reviewEveryDays']) x[k] = x[k] === '' ? null : Number(x[k]); return m.updatePlan(ctx.profileId, p.id, x); },
@@ -236,17 +242,9 @@ export async function planDetalle(view, r, ctx) {
     if (ok) planDetalle(view, r, ctx);
   });
   const doneOf = () => admins.filter((a) => ['realizado', 'retrasado'].includes(a.status) && belongsTo(a, p)).sort((x, y) => (x.date + (x.time || '')).localeCompare(y.date + (y.time || '')));
-  // Terminaste el ciclo en otro día del previsto: el descanso de tu protocolo empieza al día siguiente.
-  $('#finishBtn')?.addEventListener('click', async () => {
-    const last = doneOf().pop()?.date || '';
-    const ok = await dialog(`<form><h2>Terminar el ciclo</h2>
-      <p class="small">El ciclo termina el último día que lo tomaste y al día siguiente empieza el descanso de tu protocolo (${esc(restText(p.rest))}). Al acabar el descanso, la app te pregunta si empiezas otro ciclo, como siempre.</p>
-      ${field('Último día que lo tomaste', inp('last', last, 'type="date" required'))}
-      <div class="row"><button class="ok">Terminar el ciclo</button><button type="button" class="ghost" data-close>Cancelar</button></div></form>`, {
-      onSubmit: async (d) => { await m.finishCycle(ctx.profileId, p.id, d.last); return true; },
-    });
-    if (ok) { const np = (await m.list('plans', ctx.profileId)).find((x) => x.id === p.id), rw = restWindow(np, todayISO()); toast(rw ? `Descanso del ${fmtDate(rw.from)} al ${fmtDate(rw.to)}` : 'Ciclo terminado'); planDetalle(view, r, ctx); }
-  });
+  $('#finishBtn')?.addEventListener('click', async () => { if (await finishDialog(ctx, p, labelOf(p))) again(); });
+  $$('[data-vial]').forEach((b) => b.addEventListener('click', async () => { if (await vialDialog(ctx, p)) again(); }));
+  $('#vialFix')?.addEventListener('click', async () => { if (await vialDialog(ctx, p, { fix: true })) again(); });
   // Cantidades registradas que no eran las reales (p. ej. «Hecho» guardó la del plan y te pusiste otra).
   $('#fixAmtBtn')?.addEventListener('click', async () => {
     const list = doneOf();

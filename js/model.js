@@ -40,6 +40,8 @@ const must = (cond, msg) => { if (!cond) throw new ValidationError(msg); };
 
 // Fecha final calculada solo a partir de datos introducidos. Sin datos → null (nunca se supone una duración).
 // planBaseEnd: el fin tal como se escribió, sin pausas. planEnd: el fin real, desplazado por los días en pausa.
+// Preparación que indica un protocolo: mg del vial, ml de agua y días de uso.
+export const normPrep = (x) => (x && Number(x.mg) > 0 && Number(x.ml) > 0 ? { mg: Number(x.mg), ml: Number(x.ml), days: Number(x.days) > 0 ? Number(x.days) : 28 } : null);
 export function planBaseEnd(p) {
   if (p.end) return p.end;
   if (!p.start || p.duration == null || p.duration === '') return null;
@@ -308,7 +310,7 @@ export class Model {
       alerts: { d7: true, d2: true, d0: true, overdue: true, afterEnd: true, ...(d.alerts || {}) }, notes: d.notes || '',
       templateId: d.templateId || '', substance: d.substance || '', ficha: d.ficha ? String(d.ficha) : '',
       rest: d.rest && Number(d.rest.n) > 0 ? { n: Number(d.rest.n), unit: ['dias', 'semanas', 'meses'].includes(d.rest.unit) ? d.rest.unit : 'semanas' } : null,
-      repeat: !!d.repeat, cycleNo: num(d.cycleNo) || 1, nextPlanId: '' };
+      repeat: !!d.repeat, cycleNo: num(d.cycleNo) || 1, nextPlanId: '', prep: normPrep(d.prep) };
     rec.computedEnd = planEnd(rec);
     return this._add('plans', profileId, rec);
   }
@@ -482,14 +484,31 @@ export class Model {
     await this.updatePlan(profileId, p.id, { nextPlanId: np.id, closed: true });
     return this.store.get('plans', np.id);
   }
+  // Vial en uso (lo que escribe la persona). Al anotar otro, el anterior pasa a pastVials; fix corrige el actual.
+  async saveVial(profileId, planId, d, { fix = false } = {}) {
+    const p = await this._plan(profileId, planId), mg = num(d.mg), ml = num(d.ml), days = num(d.days) ?? 28;
+    must(mg > 0, 'Indica los mg del vial');
+    must(ml > 0, 'Indica los ml de agua');
+    must(Number.isInteger(days) && days > 0, 'Días hasta caducar no válidos');
+    must(isDate(d.date) && d.date <= this.today(), 'El día de preparación no puede ser futuro');
+    if (d.time) must(/^\d{2}:\d{2}$/.test(d.time), 'Hora no válida');
+    const vial = { mg, ml, days, date: d.date, time: d.time || '' };
+    return this.updatePlan(profileId, planId, { vial, pastVials: !fix && p.vial ? [p.vial, ...(p.pastVials || [])] : p.pastVials || [] });
+  }
   // Terminar el ciclo en tu último día real (antes o después de lo previsto): el descanso de tu protocolo empieza al día siguiente
   // y, al acabar, la app pregunta si empiezas otro ciclo (como siempre). El plan sigue abierto hasta entonces.
-  async finishCycle(profileId, planId, lastDay) {
+  // Se puede repetir para corregir la fecha. En un plan cerrado cambia también su último día visible.
+  async finishCycle(profileId, planId, lastDay, rest = undefined) {
     const p = await this._plan(profileId, planId);
-    must(!p.closed, 'Este plan ya está cerrado');
+    must(!p.nextPlanId, 'Este ciclo ya tiene uno siguiente');
     must(isDate(lastDay) && lastDay >= p.start && lastDay <= this.today(), 'El último día tiene que estar entre el inicio del ciclo y hoy');
-    const was = planEnd(p);
-    return this.updatePlan(profileId, planId, { end: lastDay, notes: [p.notes, `Ciclo terminado el ${esD(lastDay)}${was && was !== lastDay ? ` (previsto: ${esD(was)})` : ''}`].filter(Boolean).join('\n') });
+    const old = String(p.notes || '').split('\n'), prev = old.find((l) => l.startsWith('Ciclo terminado el'));
+    const was = prev?.match(/previsto: (\d{2}\/\d{2}\/\d{4})/)?.[1] || (prev ? '' : planEnd(p) ? esD(planEnd(p)) : '');
+    const notes = [...old.filter((l) => l && !l.startsWith('Ciclo terminado el')), `Ciclo terminado el ${esD(lastDay)}${was && was !== esD(lastDay) ? ` (previsto: ${was})` : ''}`].join('\n');
+    const r = rest === undefined ? {} : { rest: rest && Number(rest.n) > 0 ? { n: Number(rest.n), unit: ['dias', 'semanas', 'meses'].includes(rest.unit) ? rest.unit : 'semanas' } : null };
+    // Sin descanso no hay nada que esperar: el plan se cierra y se sigue viendo hasta ese día.
+    const noRest = !('rest' in r ? r.rest : p.rest);
+    return this.updatePlan(profileId, planId, { end: lastDay, notes, ...(p.closed || noRest ? { closed: true, lastDay } : {}), ...r });
   }
   // Corregir la cantidad de varias tomas ya registradas (p. ej. te pusiste 200 mcg y quedó 150). Cada cambio queda en la auditoría.
   async correctAmounts(profileId, ids, amount) {
@@ -742,7 +761,7 @@ export class Model {
     const name = async (id) => (await this.product(id))?.substance || '';
     for (const r of await this.list('reminders', profileId)) for (const o of occurrences(r, from, to)) add(o.date, 'recordatorio', r.label, r.id, o.time);
     // «Omitido» después del último día de un ciclo cerrado: ya no había toma prevista; sigue en el Historial, pero no en el calendario.
-    const closedTill = new Map((await this.list('plans', profileId)).filter((p) => p.closed && p.lastDay).map((p) => [p.id, p.lastDay]));
+    const closedTill = new Map((await this.list('plans', profileId)).map((p) => [p.id, p.closed ? p.lastDay : /Ciclo terminado el/.test(p.notes || '') ? p.end : '']).filter((x) => x[1]));
     for (const a of await this.list('administrations', profileId)) if (!(a.status === 'omitido' && closedTill.has(a.planId) && a.date > closedTill.get(a.planId))) add(a.date, a.status === 'cancelado' ? 'anulado' : 'registro', `${await name(a.productId)} — ${ADMIN_STATUS[a.status]}${a.amount != null ? ` (${a.amount} ${a.unit})` : ''}${a.forDate ? ` · cuenta como la prevista del ${esD(a.forDate)}` : ''}`, a.id, a.time);
     // Un protocolo aplicado junto lleva una sola marca de inicio, fin, pausa y revisión (no una por sustancia).
     // Los planes cerrados conservan su inicio y su fin como historia, pero ya no generan revisiones.
@@ -944,7 +963,7 @@ export class Model {
     return v.templates.length;
   }
   // Tras cargar una biblioteca: planes en curso cuyo protocolo ha cambiado (fases distintas para la misma sustancia).
-  async libraryChanges() {
+  async libraryChanges(before = null) {
     const out = [];
     for (const pr of await this.profiles()) for (const p of await this.list('plans', pr.id)) {
       if (p.closed || !p.templateId) continue;
@@ -952,7 +971,12 @@ export class Model {
       const it = t?.items?.find((x) => x.substance === p.substance) || (t?.items?.length === 1 ? t.items[0] : null);
       if (!it || !it.phases?.length) continue;
       const strip = (ph) => JSON.stringify((ph || []).map(({ fromWeek, toWeek, amount, amountMax, unit, frequency }) => ({ fromWeek, toWeek, amount, amountMax, unit, frequency })));
-      if (strip(p.phases) !== strip(it.phases)) out.push({ profileId: pr.id, profile: pr.name, plan: p, phases: it.phases, rest: parseRest(t.restText) });
+      if (strip(p.phases) === strip(it.phases)) continue;
+      // Cantidades que ajustaste tú: solo se ofrece si el protocolo ha cambiado de verdad, y sin marcar.
+      const adjusted = (p.phases || []).some((f) => /Ajustado por ti/.test(f.note || ''));
+      const o = before?.get(p.templateId), oi = o?.items?.find((x) => x.substance === p.substance) || (o?.items?.length === 1 ? o.items[0] : null);
+      if (adjusted && (!oi || strip(oi.phases) === strip(it.phases))) continue;
+      out.push({ profileId: pr.id, profile: pr.name, plan: p, phases: it.phases, rest: parseRest(t.restText), adjusted });
     }
     return out;
   }
@@ -1028,7 +1052,7 @@ export class Model {
       out.push(await this.addPlan(profileId, { name: t.items.length > 1 ? `${t.name} — ${it.substance}` : t.name, productId: products[i] ?? it.productId ?? '',
         mode: dur ? 'duracion' : t.mode === 'continuo' ? 'continuo' : 'pendiente', substance: it.substance, start: d.start, duration: dur, durationUnit: unit, phases: it.phases,
         source: `Biblioteca: ${t.name}${t.source ? ' · ' + t.source : ''}`, enteredBy: 'Biblioteca de protocolos', templateId: t.id, notes, ficha: it.ficha || '',
-        rest: parseRest(t.restText), repeat: false })); // al terminar el descanso, la app pregunta
+        rest: parseRest(t.restText), repeat: false, prep: it.prep })); // al terminar el descanso, la app pregunta
     }
     return out;
   }
@@ -1064,7 +1088,7 @@ export function validateLibrary(data) {
     const items = [];
     for (const it of t.items) {
       if (!it.substance) errors.push(`${where}: sustancia sin nombre`);
-      try { items.push({ substance: it.substance || '', productId: it.productId || '', notes: it.notes || '', phases: parsePhases(it.phases || []), ficha: it.ficha ? String(it.ficha) : '' }); }
+      try { items.push({ substance: it.substance || '', productId: it.productId || '', notes: it.notes || '', phases: parsePhases(it.phases || []), ficha: it.ficha ? String(it.ficha) : '', prep: normPrep(it.prep) }); }
       catch (e) { errors.push(`${where} · ${it.substance}: ${e.message}`); }
     }
     templates.push({ id: t.id, name: t.name, compound: t.compound || '', sex: t.sex, kind: t.items.length > 1 ? 'combinado' : 'sustancia', route: t.route || '', mode: t.mode === 'continuo' ? 'continuo' : '',

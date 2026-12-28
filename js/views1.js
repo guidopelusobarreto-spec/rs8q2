@@ -266,7 +266,7 @@ export async function producto(view, r, ctx) {
       <dt>Fuente documental</dt><dd>${esc(p.source)}</dd>
       <dt>Nivel de confianza</dt><dd>${esc(p.confidence)}</dd>
       <dt>Datos para revisar</dt><dd>${p.review?.length ? esc(p.review.join(' · ')) : '—'}</dd></dl>
-      <p class="small">Contenido del envase, concentración, cantidad registrada en cada toma y cantidad restante del inventario son datos distintos. Esta app no hace conversiones ni da instrucciones de preparación.</p></div>
+      <p class="small">Contenido del envase, concentración, cantidad registrada en cada toma y cantidad restante del inventario son datos distintos. Esta app no hace conversiones (salvo las marcas de la jeringa en un vial que anotes tú) ni da instrucciones de preparación.</p></div>
     <div class="card"><h2 style="margin-top:0">Posibles efectos adversos</h2>
       ${s.context ? `<p class="small"><strong>Contexto:</strong> ${esc(s.context)}</p>` : ''}
       ${s.insufficient ? `<p>${esc(s.insufficient)}</p>` : ''}

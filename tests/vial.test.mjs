@@ -1,0 +1,128 @@
+// Vial en uso, límites a demanda y cambios preparados (textos y cantidades de prueba: el repositorio es público).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { MemoryStore } from '../js/store.js';
+import { Model, planEnd, restWindow, validateLibrary } from '../js/model.js';
+import { parseFrequency, scheduleText, buildAgenda, demandWarnings } from '../js/schedule.js';
+import { doseVolume, vialStatus, vialExpiry, phaseDoses } from '../js/vial.js';
+import { previewCambios, applyCambios, validCambios } from '../js/cambios.js';
+
+const mk = async (day) => { const m = new Model(new MemoryStore(), { now: () => new Date(`${day}T12:30:00`) }); return { m, a: await m.createProfile({ name: 'Ana' }) }; };
+const ph = (f, t, amount, amountMax, unit, frequency) => ({ fromWeek: f, toWeek: t, amount, amountMax, unit, frequency, note: '' });
+const DEM = 'Dosis única a demanda, 2 a 4 horas antes; máximo 1 o 2 veces por semana, 1 dosis cada 24 horas y 8 dosis al mes';
+
+test('vial: mg y mcg a marcas U-100; otras unidades no se convierten', () => {
+  const v2 = { mg: 10, ml: 2, date: '2026-12-28', days: 28 }, v1 = { ...v2, ml: 1 };
+  const ui = (v, a, u = 'mg') => doseVolume(v, a, u)?.ui;
+  assert.deepEqual([0.5, 1, 1.5, 1.75, 2].map((a) => ui(v2, a)), [10, 20, 30, 35, 40]);
+  assert.deepEqual([0.5, 1, 1.5, 1.75, 2].map((a) => ui(v1, a)), [5, 10, 15, 17.5, 20]);
+  assert.equal(doseVolume(v2, 1.75, 'mg').ml, 0.35);
+  assert.equal(ui(v2, 200, 'mcg'), 4);
+  assert.equal(doseVolume(v2, 5000, 'UI'), null);
+  assert.equal(doseVolume({ mg: 10, ml: 0 }, 1, 'mg'), null);
+  assert.equal(doseVolume(v2, '', 'mg'), null);
+  assert.equal(vialExpiry(v2), '2027-01-25');
+});
+
+test('vial: lo que queda cuenta solo las tomas hechas desde que se preparó; al anotar otro, el anterior se guarda', async () => {
+  const { m, a } = await mk('2026-12-28');
+  const p = await m.addPlan(a.id, { mode: 'continuo', name: 'X', start: '2026-12-01', productId: 'bpc5', substance: 'BPC-157', phases: [ph(1, null, 1.5, 2, 'mg', DEM)], prep: { mg: 10, ml: 2 } });
+  assert.deepEqual(p.prep, { mg: 10, ml: 2, days: 28 });
+  const add = (date, time, amount, status = 'realizado') => m.addAdministration(a.id, { planId: p.id, productId: 'bpc5', date, time, amount, unit: 'mg', status });
+  await add('2026-12-20', '20:00', 2);
+  await add('2026-12-28', '09:00', 2);
+  await assert.rejects(() => m.saveVial(a.id, p.id, { mg: 10, ml: 2, date: '2026-12-29' }), /futuro/);
+  await assert.rejects(() => m.saveVial(a.id, p.id, { mg: 0, ml: 2, date: '2026-12-28' }), /mg del vial/);
+  let q = await m.saveVial(a.id, p.id, { mg: '10', ml: '2', date: '2026-12-28', time: '12:00', days: '28' });
+  await add('2026-12-28', '21:00', 1.5); await add('2026-12-30', '21:00', 2); await add('2026-12-30', '21:05', 2, 'cancelado');
+  const admins = await m.list('administrations', a.id);
+  let s = vialStatus(q, admins, '2027-01-25');
+  assert.deepEqual([s.doses, s.used, s.left, s.expired, s.daysLeft], [2, 3.5, 6.5, false, 0]);
+  assert.equal(vialStatus(q, admins, '2027-01-26').expired, true);
+  q = await m.saveVial(a.id, p.id, { mg: 10, ml: 1, date: '2026-12-28', time: '12:00' }, { fix: true });
+  assert.deepEqual([q.vial.ml, q.pastVials.length], [1, 0]);
+  q = await m.saveVial(a.id, p.id, { mg: 10, ml: 2, date: '2026-12-28', time: '12:20' });
+  assert.deepEqual([q.vial.ml, q.pastVials.length, q.pastVials[0].ml], [2, 1, 1]);
+  assert.deepEqual(phaseDoses(q.vial, q.phases).map((x) => x.vol.ui), [30, 40]);
+});
+
+test('a demanda: lee los límites de 24 horas y del mes y avisa según las tomas', async () => {
+  const sc = parseFrequency(DEM);
+  assert.deepEqual([sc.kind, sc.maxPerWeek, sc.minHours, sc.maxPerMonth], ['demand', 2, 24, 8]);
+  assert.equal(scheduleText(sc), 'A demanda · máximo 2 por semana, 1 cada 24 horas, 8 al mes');
+  assert.equal(parseFrequency('1 vez al día').minHours, null);
+  const { m, a } = await mk('2026-12-28');
+  const p = await m.addPlan(a.id, { mode: 'continuo', start: '2026-12-01', productId: 'bpc5', phases: [ph(1, null, 1.5, 2, 'mg', DEM)] });
+  const at = async (d) => buildAgenda({ plans: await m.list('plans', a.id), admins: await m.list('administrations', a.id), date: d }).demand[0];
+  assert.deepEqual(demandWarnings(await at('2026-12-28'), '2026-12-28', '20:00'), []);
+  await m.addAdministration(a.id, { planId: p.id, productId: 'bpc5', date: '2026-12-27', time: '22:00', amount: 2, unit: 'mg', status: 'realizado' });
+  const it = await at('2026-12-28');
+  assert.deepEqual([it.last.date, it.month], ['2026-12-27', 1]);
+  assert.match(demandWarnings(it, '2026-12-28', '20:00')[0], /hace 22 h/);
+  assert.deepEqual(demandWarnings(it, '2026-12-28', '22:00'), []);
+  for (let i = 1; i <= 7; i++) await m.addAdministration(a.id, { planId: p.id, productId: 'bpc5', date: `2026-12-0${i}`, time: '22:00', amount: 2, unit: 'mg', status: 'realizado' });
+  assert.ok(demandWarnings(await at('2026-12-28'), '2026-12-28', '23:00').some((x) => /últimos 30 días hay 8/.test(x)));
+});
+
+test('fin del ciclo: se puede corregir varias veces y los omitidos posteriores no salen en el calendario', async () => {
+  const { m, a } = await mk('2026-10-19');
+  const p = await m.addPlan(a.id, { mode: 'duracion', name: 'K', start: '2026-09-03', duration: 6, durationUnit: 'semanas', productId: 'mots10', rest: { n: 4, unit: 'semanas' }, phases: [ph(1, 6, 100, null, 'mcg', '1 vez cada 2 días, a las 21:30')] });
+  await m.addAdministration(a.id, { planId: p.id, productId: 'mots10', date: '2026-10-13', time: '21:30', status: 'omitido' });
+  await m.finishCycle(a.id, p.id, '2026-10-09');
+  const q = await m.finishCycle(a.id, p.id, '2026-10-10', { n: 4, unit: 'semanas' });
+  assert.equal(q.notes.match(/Ciclo terminado/g).length, 1);
+  assert.match(q.notes, /10\/10\/2026 \(previsto: 14\/10\/2026\)/);
+  assert.equal(restWindow(q, '2026-10-19').restart, '2026-11-08');
+  assert.equal((await m.calendar(a.id, '2026-10-11', '2026-10-22')).filter((x) => x.type === 'registro').length, 0);
+  const z = await m.finishCycle(a.id, p.id, '2026-10-10', { n: '', unit: 'semanas' });
+  assert.deepEqual([z.closed, z.lastDay, z.rest], [true, '2026-10-10', null], 'sin descanso: se cierra');
+});
+
+const CAMBIOS = [{ tipo: 'ciclo', sustancia: 'MOTS-c', fin: '2026-10-10', cantidad: 130, unidad: 'mcg', desde: '2026-09-07', plan: true }, { tipo: 'aplicar', plantilla: 'dem', inicio: '2026-10-19' }];
+test('cambios preparados: antes y después, solo lo marcado, y no se repiten', async () => {
+  assert.equal(validCambios([{ tipo: 'borrar' }, { tipo: 'ciclo', sustancia: 'X', fin: 'ayer' }, null, ...CAMBIOS]).length, 2);
+  const { m, a } = await mk('2026-10-19');
+  await m.importLibrary({ tipo: 'biblioteca-protocolos', titulo: 'T', templates: [{ id: 'dem', name: 'A demanda', compound: 'BPC-157', sex: 'ambos', mode: 'continuo', items: [{ substance: 'BPC-157', productId: 'bpc5', prep: { mg: 10, ml: 2, days: 28 }, phases: [ph(1, null, 1.5, 2, 'mg', DEM)] }] }] });
+  const p = await m.addPlan(a.id, { mode: 'duracion', name: 'K', substance: 'MOTS-c', start: '2026-09-03', duration: 6, durationUnit: 'semanas', productId: 'mots10', rest: { n: 4, unit: 'semanas' }, phases: [ph(1, 6, 100, null, 'mcg', '1 vez cada 2 días, a las 21:30')] });
+  const old = await m.addPlan(a.id, { mode: 'continuo', name: 'Viejo', substance: 'BPC-157', start: '2026-07-23', productId: 'bpc5', phases: [ph(1, null, 0.5, 1.5, 'mg', DEM)] });
+  for (const d of ['2026-09-03', '2026-09-05', '2026-09-07', '2026-09-09', '2026-10-09']) await m.addAdministration(a.id, { planId: p.id, productId: 'mots10', date: d, time: '21:30', amount: 100, unit: 'mcg', status: 'realizado' });
+  const ctx = { model: m, store: m.store, profileId: a.id };
+  let v = await previewCambios(m, CAMBIOS, a.id);
+  assert.deepEqual([v[0].end, v[0].fix.map((x) => x.date), v[0].planAmount.amount, v[1].others.length], ['2026-10-14', ['2026-09-07', '2026-09-09', '2026-10-09'], 100, 1]);
+  assert.equal(await applyCambios(ctx, a.id, v, {}), 0, 'sin marcar nada, nada cambia');
+  assert.equal(planEnd(await m.store.get('plans', p.id)), '2026-10-14');
+  await applyCambios(ctx, a.id, v, { end: ['0'], amt: ['0'], fix: v[0].fix.map((x) => `0|${x.id}`), new: ['1'], shut: [`1|${old.id}`] });
+  const plans = await m.list('plans', a.id), q = plans.find((x) => x.id === p.id), n = plans.find((x) => x.templateId === 'dem');
+  assert.deepEqual([planEnd(q), q.phases[0].amount], ['2026-10-10', 130]);
+  assert.deepEqual((await m.list('administrations', a.id)).sort((x, y) => x.date.localeCompare(y.date)).map((x) => x.amount), [100, 100, 130, 130, 130]);
+  assert.deepEqual([n.start, n.mode, n.prep.ml, plans.find((x) => x.id === old.id).closed], ['2026-10-19', 'continuo', 2, true]);
+  v = await previewCambios(m, CAMBIOS, a.id);
+  assert.deepEqual([v[0].endPending, v[0].fix.length, v[0].planAmount, v[1].done], [false, 0, null, true], 'al cargar otra vez, ya está hecho');
+  assert.equal((await previewCambios(m, CAMBIOS, (await m.createProfile({ name: 'Bea' })).id))[0].missing, true);
+});
+
+test('biblioteca nueva: no ofrece deshacer una cantidad que ajustaste tú', async () => {
+  const lib = (amt) => ({ tipo: 'biblioteca-protocolos', titulo: 'T', templates: [{ id: 'k', name: 'K', compound: 'K', sex: 'ambos', durationMin: 6, durationMax: 6, items: [{ substance: 'K', productId: 'mots10', phases: [ph(1, 6, amt, null, 'mcg', '1 vez al día')] }] }] });
+  const { m, a } = await mk('2026-12-28');
+  const load = async (x) => { const before = new Map((await m.templates()).map((t) => [t.id, t])); await m.importLibrary(x); return m.libraryChanges(before); };
+  await load(lib(100));
+  const [p] = await m.applyTemplate(a.id, 'k', { start: '2026-12-01', duration: 6 });
+  await m.adjustPhase(a.id, p.id, { fromWeek: 1, amount: 130 });
+  assert.equal((await load(lib(100))).length, 0);
+  const ch = await load(lib(100));
+  assert.deepEqual([ch.length, ch[0].adjusted], [1, true], 'si el protocolo cambia de verdad, se ofrece sin marcar');
+});
+
+test('biblioteca real: los modelos con preparación la pasan al plan', { skip: !process.env.LIB_FILE && 'LIB_FILE no indicado' }, async () => {
+  const lib = JSON.parse(readFileSync(process.env.LIB_FILE, 'utf8')), t = lib.templates.find((x) => x.items.some((it) => it.prep));
+  if (!t) return;
+  assert.deepEqual(validateLibrary(lib).errors, []);
+  const { m, a } = await mk('2026-05-04');
+  await m.importLibrary(lib);
+  const [p] = await m.applyTemplate(a.id, t.id, { start: '2026-05-04', duration: '' });
+  assert.deepEqual(p.prep, t.items[0].prep);
+  const { protocolFicha } = await import('../js/ajustes.js');
+  assert.ok(JSON.stringify(protocolFicha(await m.libraryInfo(), p, 'hombre')).includes(`${t.items[0].ficha}. `));
+  assert.equal(validCambios(lib.cambios).length, (lib.cambios || []).length);
+});

@@ -236,3 +236,12 @@ ul.pend li { display: flex; align-items: center; gap: .4rem; padding: .25rem 0; 
 ul.pend li label.check { flex: 1 1 auto; margin: 0; }
 ul.pend li input[type=number] { width: 5.5rem; flex: 0 0 auto; }
 h3.pend-h { margin: .8rem 0 .2rem; }
+
+/* preparación del vial y acciones del plan */
+.dose .freq.vial { color: var(--ink); font-size: .95rem; margin-top: .35rem; }
+.dose .freq .link { font-size: inherit; padding: 0; }
+.vial-table td, .vial-table th { font-variant-numeric: tabular-nums; }
+#acciones h3 { font-size: .85rem; color: var(--muted); margin: .8rem 0 .35rem; }
+#acciones h2 + h3 { margin-top: .2rem; }
+#acciones { scroll-margin-top: 4rem; }
+.vial .link { vertical-align: baseline; }

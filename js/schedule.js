@@ -14,7 +14,7 @@ const pad = (n) => String(n).padStart(2, '0');
 const dow = (d) => new Date(d + 'T12:00:00Z').getUTCDay();
 
 export function parseFrequency(text) {
-  const out = { kind: 'unknown', perDay: 1, perDayMax: null, days: [], perWeek: null, everyN: null, everyMax: null, times: [], moments: [], maxPerWeek: null, notes: [] };
+  const out = { kind: 'unknown', perDay: 1, perDayMax: null, days: [], perWeek: null, everyN: null, everyMax: null, times: [], moments: [], maxPerWeek: null, maxPerMonth: null, minHours: null, notes: [] };
   let s = norm(text);
   if (!s.trim()) return out;
   // «máximo 1 o 2 veces por semana» es un límite, no una pauta
@@ -58,6 +58,11 @@ export function parseFrequency(text) {
   else if (everyM) { out.kind = 'everyN'; out.everyN = +everyM[1]; }
   else if (perWeekM || /\bsemanal\b/.test(s)) { out.kind = 'weekly'; out.perWeek = perWeekM ? num(perWeekM[1]) : 1; }
   else if (/demanda|puntual|episodic|dosis unica|toma unica|antes del encuentro|antes de la actividad/.test(s)) out.kind = 'demand';
+  if (out.kind === 'demand') { // límites de tu texto: «1 dosis cada 24 horas», «8 dosis al mes»
+    const h = s.match(/\b1\s+(?:dosis|toma)\s+cada\s+(\d+)\s+horas/), mo = s.match(/(\d+)\s+(?:dosis|tomas?|veces)\s+(?:al|por)\s+mes/);
+    if (h) out.minHours = +h[1];
+    if (mo) out.maxPerMonth = +mo[1];
+  }
   if (out.times.length > out.perDay) out.perDay = out.times.length;
   return out;
 }
@@ -80,12 +85,23 @@ export function scheduleText(sc) {
     case 'weekly': return `${sc.perWeek} ${sc.perWeek === 1 ? 'vez' : 'veces'} por semana, el día que elijas${at}${mom}`;
     case 'everyN': return `Cada ${sc.everyN} días${per}${at}${mom}`;
     case 'interval': return `Cada ${sc.everyN} a ${sc.everyMax || sc.everyN} días desde la última toma${at}${mom}`;
-    case 'demand': return `A demanda${sc.maxPerWeek ? ` · máximo ${sc.maxPerWeek} por semana` : ''}`;
+    case 'demand': return `A demanda${[sc.maxPerWeek && `${sc.maxPerWeek} por semana`, sc.minHours && `1 cada ${sc.minHours} horas`, sc.maxPerMonth && `${sc.maxPerMonth} al mes`].filter(Boolean).map((x, i) => (i ? ', ' : ' · máximo ') + x).join('')}`;
     default: return 'Sin frecuencia reconocida: corrígela en el plan';
   }
 }
 
 const DONE = new Set(['realizado', 'retrasado']);
+// Avisos de una toma a demanda según los límites escritos en tu texto (no impiden guardar).
+export function demandWarnings(item, date, time) {
+  const s = item.sched, out = [], l = item.last;
+  if (s.minHours && l) {
+    const h = (Date.parse(`${date}T${time || '00:00'}:00Z`) - Date.parse(`${l.date}T${l.time || '00:00'}:00Z`)) / 36e5;
+    if (h >= 0 && h < s.minHours) out.push(`Tu última toma fue hace ${Math.floor(h)} h y tu protocolo dice «1 dosis cada ${s.minHours} horas».`);
+  }
+  if (s.maxPerWeek && item.count >= s.maxPerWeek) out.push(`Esta semana ya hay ${item.count} tomas y tu protocolo dice «máximo ${s.maxPerWeek} por semana».`);
+  if (s.maxPerMonth && item.month >= s.maxPerMonth) out.push(`En los últimos 30 días hay ${item.month} tomas y tu protocolo dice «máximo ${s.maxPerMonth} al mes».`);
+  return out;
+}
 // Un registro cuenta para un plan si está vinculado a él o si no tiene plan y es de la misma presentación
 // (p. ej. una toma anotada desde un recordatorio o desde «Registrar» sin elegir plan).
 // Día al que cuenta una toma: el suyo, o la toma prevista que cubre si se adelantó o se retrasó (a.forDate).
@@ -136,7 +152,10 @@ export function buildAgenda({ plans, admins, date, snoozes = {}, now = new Date(
       const list = byPlan(plan, w.from, w.to).filter((a) => DONE.has(a.status));
       const item = { plan, phase: ph, sched: sc, weekStart: w.from, weekEnd: w.to, count: list.length, today: list.filter((a) => a.date === date) };
       if (sc.kind === 'weekly') out.weekly.push({ ...item, needed: sc.perWeek || 1 });
-      else out.demand.push(item);
+      else {
+        const all = admins.filter((a) => belongsTo(a, plan) && DONE.has(a.status) && a.date <= date).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+        out.demand.push({ ...item, last: all[all.length - 1] || null, month: all.filter((a) => a.date > addDays(date, -30)).length });
+      }
       continue;
     }
     if (sc.kind === 'interval') {

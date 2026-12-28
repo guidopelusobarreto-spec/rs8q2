@@ -2,8 +2,9 @@
 import { esc, $, $$, toast, dialog, fmtDate, field, inp } from './ui.js';
 import { todayISO, planEnd, planBaseEnd, diffDays, addDays, planWeek, pausedOn, pausesOf, notesFor, restWindow, restText } from './model.js';
 import { pauseText, pauseDialog, resumeDialog } from './pausas.js';
-import { feelChip, feelDialog, guideBox, startDialog, guideContext, guideHTML, switchDialog, pendingDoses, reviewDialog, quickDialog, calendarDialog, calendarAuto, calendarUntil, syncCalendar } from './ajustes.js';
-import { MOMENTS, scheduleText, amountText, adherence, totalWeeks, substanceWeek, substanceWeekText, realAmount, doneWhen } from './schedule.js';
+import { feelChip, feelDialog, guideBox, startDialog, guideContext, guideHTML, switchDialog, pendingDoses, reviewDialog, quickDialog, calendarDialog, calendarAuto, calendarUntil, syncCalendar, finishDialog } from './ajustes.js';
+import { vialBox, vialDialog, doseVolume, uiText } from './vial.js';
+import { MOMENTS, scheduleText, amountText, adherence, totalWeeks, substanceWeek, substanceWeekText, realAmount, doneWhen, demandWarnings } from './schedule.js';
 import { fmtDoc, fichaHTML, splitFichas, cleanInline } from './text.js';
 import { productOptions, exceedFlow } from './views1.js';
 import { confirmCompat } from './views3.js';
@@ -24,7 +25,7 @@ const longDate = (d) => new Date(d + 'T12:00:00').toLocaleDateString('es-ES', { 
 const GROUPS = [['manana', 'Mañana'], ['mediodia', 'Mediodía'], ['tarde', 'Tarde'], ['noche', 'Noche'], ['', 'Sin hora fija']];
 const groupOf = (s) => s.moment || (s.time ? (s.time < '12:00' ? 'manana' : s.time < '15:00' ? 'mediodia' : s.time < '20:00' ? 'tarde' : 'noche') : '');
 export const LEGAL = `<ul class="small">
-  <li>La app <strong>registra y organiza</strong> lo que escribe cada persona. No propone cantidades, pautas, postciclo ni preparación, y no convierte unidades.</li>
+  <li>La app <strong>registra y organiza</strong> lo que escribe cada persona. No propone cantidades, pautas, postciclo ni preparación. Lo único que calcula son las marcas de la jeringa con los mg y los ml del vial que tú escribes: compruébalas siempre.</li>
   <li>Las sustancias de investigación (RUO) no son medicamentos autorizados. Registrar algo no demuestra que sea seguro, puro ni adecuado.</li>
   <li>Los avisos solo comparan tus registros con tu propio plan. Ante cualquier síntoma o duda, consulta a un profesional sanitario (urgencias: <a href="tel:112">112</a>).</li>
   <li>Los datos se guardan <strong>solo en este dispositivo</strong>, sin cifrar: el PIN bloquea la pantalla, no cifra.</li></ul>`;
@@ -77,8 +78,9 @@ export async function hoy(view, r, ctx) {
   if (!ctx.profileId) { view.innerHTML = '<div class="card"><p>Elige una persona arriba.</p></div>'; return; }
   const pid = ctx.profileId, t = todayISO(), date = r.query.d || t, embed = !!r.query.embed;
   const [ag, plans] = [await m.agenda(pid, date), await m.list('plans', pid)];
-  const labels = await m.planLabels(plans);
+  const labels = await m.planLabels(plans), admins = await m.list('administrations', pid);
   const L = (p) => labels.get(p.id);
+  const vial = (p, ph) => (date === t && !p.closed ? vialBox(p, ph, admins, t) : '');
   const runs = runsOf(plans, labels);
   const active = runs.filter((x) => x.start <= addDays(date, 14) && (!x.end || x.end >= date));
   const paused = pausedGroups(runs, date);
@@ -110,7 +112,7 @@ export async function hoy(view, r, ctx) {
       : `<button class="ok" data-do="done" data-k="${esc(s.key)}">Hecho</button><button class="ghost" data-do="later" data-k="${esc(s.key)}">Más tarde</button><button class="ghost" data-do="skip" data-k="${esc(s.key)}">Omitir</button><button class="ghost" data-do="other" data-k="${esc(s.key)}">Otro día o cantidad</button>`;
     const sa = s.status === 'done' ? s.admin : null;
     return `<div class="dose ${cls}" style="--h:${hueFor(label)}"><div class="top"><span class="name">${esc(label)}</span><span class="amt">${amtHead(s.phase, sa)}</span></div>
-      ${planLine(s.phase, sa)}${wk(s.plan)}${freqLine(s.phase, s.sched)}${when && s.sched.perDay > 1 ? `<p class="freq">${esc(when)}</p>` : ''}${guideBox(notesFor(s.plan, date))}${proto(s.plan)}
+      ${planLine(s.phase, sa)}${wk(s.plan)}${freqLine(s.phase, s.sched)}${vial(s.plan, s.phase)}${when && s.sched.perDay > 1 ? `<p class="freq">${esc(when)}</p>` : ''}${guideBox(notesFor(s.plan, date))}${proto(s.plan)}
       ${s.status === 'snoozed' ? `<p><span class="chip warn">Pospuesta hasta las ${new Date(s.snoozedUntil).toTimeString().slice(0, 5)}</span></p>` : ''}
       <div class="acts">${acts}</div></div>`;
   };
@@ -118,21 +120,24 @@ export async function hoy(view, r, ctx) {
   const weekly = ag.weekly.map((w, i) => {
     const label = L(w.plan), done = w.count >= w.needed, wa = w.today[w.today.length - 1];
     return `<div class="dose ${done ? 'done' : ''}" style="--h:${hueFor(label)}"><div class="top"><span class="name">${esc(label)}</span><span class="amt">${amtHead(w.phase, wa)}</span></div>
-      ${planLine(w.phase, wa)}${wk(w.plan)}${freqLine(w.phase, w.sched)}${guideBox(notesFor(w.plan, date))}${proto(w.plan)}<p class="freq">Esta semana del plan (${fmtDate(w.weekStart)} – ${fmtDate(w.weekEnd)}): <strong>${w.count} de ${w.needed}</strong></p>
+      ${planLine(w.phase, wa)}${wk(w.plan)}${freqLine(w.phase, w.sched)}${vial(w.plan, w.phase)}${guideBox(notesFor(w.plan, date))}${proto(w.plan)}<p class="freq">Esta semana del plan (${fmtDate(w.weekStart)} – ${fmtDate(w.weekEnd)}): <strong>${w.count} de ${w.needed}</strong></p>
       <div class="acts">${w.today.length ? `<span><span class="chip ok">✓ Hecho ${doneWhen(date, t)}a las ${esc(w.today[w.today.length - 1].time)}</span>${otherAmt(w.today[w.today.length - 1], w.phase)}${feelChip(w.today[w.today.length - 1])}</span>${feelBtn(w.today[w.today.length - 1])}<button class="link" data-undo="${w.today[w.today.length - 1].id}">Deshacer</button>`
         : done ? '<span class="chip ok">✓ Completo esta semana</span>' : `<button class="ok" data-do="wdone" data-i="${i}">Hecho hoy</button><button class="ghost" data-do="wother" data-i="${i}">Otro día o cantidad</button>`}</div></div>`;
   }).join('');
   const demand = ag.demand.map((d, i) => {
-    const label = L(d.plan), max = d.sched.maxPerWeek;
-    return `<div class="dose" style="--h:${hueFor(label)}"><div class="top"><span class="name">${esc(label)}</span><span class="amt">${esc(amountText(d.phase) || '—')}</span></div>
-      ${wk(d.plan)}${freqLine(d.phase, d.sched)}${guideBox(notesFor(d.plan, date))}${proto(d.plan)}<p class="freq">Esta semana: <strong>${d.count}</strong>${max ? ` (tu máximo: ${max})` : ''}${d.today.length ? ` · hoy a las ${esc(d.today.map((a) => a.time).join(', '))}` : ''}</p>
-      <div class="acts"><button class="sec" data-do="demand" data-i="${i}">Registrar toma</button></div></div>`;
+    const label = L(d.plan), max = d.sched.maxPerWeek, mm = d.sched.maxPerMonth, a = d.today[d.today.length - 1];
+    return `<div class="dose${a ? ' done' : ''}" style="--h:${hueFor(label)}"><div class="top"><span class="name">${esc(label)}</span><span class="amt">${esc(amountText(d.phase) || '—')}</span></div>
+      ${wk(d.plan)}${freqLine(d.phase, d.sched)}${vial(d.plan, d.phase)}${guideBox(notesFor(d.plan, date))}${proto(d.plan)}
+      <p class="freq">Esta semana: <strong>${d.count}</strong>${max ? ` (tu máximo: ${max})` : ''}${mm ? ` · últimos 30 días: <strong>${d.month}</strong> (tu máximo: ${mm})` : ''}</p>
+      ${d.last ? `<p class="freq">Última: ${esc(fmtDate(d.last.date))} a las ${esc(d.last.time)}${realAmt(d.last, d.phase) ? ` · ${esc(realAmt(d.last, d.phase))}` : ''}</p>` : ''}
+      ${a ? `<div class="acts"><span><span class="chip ok">✓ Hecho ${doneWhen(date, t)}a las ${esc(a.time)}</span>${feelChip(a)}</span>${feelBtn(a)}<button class="link" data-undo="${a.id}">Deshacer</button></div>` : ''}
+      <div class="acts"><button class="sec" data-do="demand" data-i="${i}">${a ? 'Registrar otra toma' : 'Registrar toma'}</button></div></div>`;
   }).join('');
   // Cada N a M días: ventana desde tu última toma.
   const interval = ag.interval.map((x, i) => {
     const label = L(x.plan), a = x.today[x.today.length - 1];
     return `<div class="dose ${a ? 'done' : ''}" style="--h:${hueFor(label)}"><div class="top"><span class="name">${esc(label)}</span><span class="amt">${amtHead(x.phase, a)}</span></div>
-      ${planLine(x.phase, a)}${wk(x.plan)}${freqLine(x.phase, x.sched)}${guideBox(notesFor(x.plan, date))}${proto(x.plan)}
+      ${planLine(x.phase, a)}${wk(x.plan)}${freqLine(x.phase, x.sched)}${vial(x.plan, x.phase)}${guideBox(notesFor(x.plan, date))}${proto(x.plan)}
       <p class="freq">${x.last ? `Última: ${esc(fmtDate(x.last.forDate || x.last.date))} · ` : ''}${x.from === x.to ? `Toca desde el ${esc(fmtDate(x.from))}` : `Toca entre el ${esc(fmtDate(x.from))} y el ${esc(fmtDate(x.to))}`}</p>
       ${x.late ? '<p><span class="chip warn">Pasado el plazo de tu texto</span></p>' : ''}
       <div class="acts">${a ? `<span><span class="chip ok">✓ Hecho a las ${esc(a.time)}</span>${otherAmt(a, x.phase)}${feelChip(a)}</span>${feelBtn(a)}<button class="link" data-undo="${a.id}">Deshacer</button>`
@@ -150,7 +155,8 @@ export async function hoy(view, r, ctx) {
   const restHTML = resting.map(({ p, rw }) => `<div class="dose paused" style="--h:${hueFor(L(p))}"><div class="top"><span class="name">${esc(L(p))}</span><span class="chip">Descanso</span></div>
       ${date <= rw.to ? `<p class="freq wk">Descanso: día ${diffDays(rw.from, date) + 1} de ${rw.days}</p>
         <p class="freq">Según tu protocolo puedes volver el ${esc(fmtDate(rw.restart))}${p.repeat ? ' (el ciclo nuevo empieza solo)' : ''}.</p>${!p.repeat && date === rw.to ? ask(p, rw.restart) : ''}`
-        : `<p class="freq">Descanso terminado el ${esc(fmtDate(rw.to))}.</p>${ask(p, date)}`}</div>`).join('');
+        : `<p class="freq">Descanso terminado el ${esc(fmtDate(rw.to))}.</p>${ask(p, date)}`}
+      <p class="freq">El ciclo terminó el ${esc(fmtDate(planEnd(p)))}. <button class="link" data-fin="${p.id}">¿Fue otro día? Corregir</button></p></div>`).join('');
   const pendHTML = pend.length ? `<div class="alert aviso pend-banner"><strong>Tienes ${pend.length} ${pend.length === 1 ? 'toma prevista' : 'tomas previstas'} sin registrar</strong> desde el ${esc(fmtDate(pend[0].date))}. <button class="sec slim" id="pendBtn">Revisar</button></div>` : '';
   const nothing = !ag.slots.length && !ag.weekly.length && !ag.demand.length && !ag.interval.length && !ag.unknown.length && !paused.length && !resting.length;
   view.innerHTML = (embed ? '' : head + pendHTML + icsHTML + runsHTML) + (pausedHTML ? `<h2 class="grp">En pausa</h2>${pausedHTML}` : '') + (restHTML ? `<h2 class="grp">En descanso</h2>${restHTML}` : '') + (nothing ? `<div class="card empty"><p>Nada previsto ${date === t ? 'hoy' : 'este día'}.</p><p><a href="#/biblioteca">Aplicar un protocolo</a></p></div>` : '')
@@ -160,12 +166,14 @@ export async function hoy(view, r, ctx) {
   const again = () => hoy(view, r, ctx);
   const slot = (k) => ag.slots.find((s) => s.key === k);
   view.onclick = async (e) => {
-    const b = e.target.closest('button[data-do], button[data-undo], button[data-feel], button[data-quick], button[data-next], button[data-stop], #pendBtn, #icsMore');
+    const b = e.target.closest('button[data-do], button[data-undo], button[data-feel], button[data-quick], button[data-next], button[data-stop], button[data-vial], button[data-fin], #pendBtn, #icsMore');
     if (!b) return;
     b.disabled = true;
     try {
       if (b.id === 'icsMore') { const res = await syncCalendar(ctx, { force: true }); if (res?.name) toast(res.shared ? 'Elige Fossify Calendar' : `Descargado ${res.name}: ábrelo con Fossify`, 7000); return again(); }
       if (b.id === 'pendBtn') { await reviewDialog(ctx, pend, L); return again(); }
+      if (b.dataset.vial) { await vialDialog(ctx, plans.find((p) => p.id === b.dataset.vial)); return again(); }
+      if (b.dataset.fin) { const p = plans.find((x) => x.id === b.dataset.fin); await finishDialog(ctx, p, L(p)); return again(); }
       if (b.dataset.quick) { await quickDialog(ctx, date, plans, L); return again(); }
       if (b.dataset.next) { const st = b.dataset.start || date; await m.startNextCycle(pid, b.dataset.next, st); toast(st > date ? `Ciclo nuevo desde el ${fmtDate(st)}` : 'Ciclo nuevo empezado'); return again(); }
       if (b.dataset.stop) {
@@ -173,7 +181,7 @@ export async function hoy(view, r, ctx) {
         return again();
       }
       if (b.dataset.feel) {
-        const a = [...ag.slots.map((x) => x.admin), ...ag.weekly.flatMap((x) => x.today), ...ag.interval.flatMap((x) => x.today)].find((x) => x?.id === b.dataset.feel);
+        const a = [...ag.slots.map((x) => x.admin), ...ag.weekly.flatMap((x) => x.today), ...ag.interval.flatMap((x) => x.today), ...ag.demand.flatMap((x) => x.today)].find((x) => x?.id === b.dataset.feel);
         if (a && (await feelDialog(ctx, a))) toast('Guardado');
         return again();
       }
@@ -195,11 +203,21 @@ export async function hoy(view, r, ctx) {
       let amount = ph.amountMax == null ? ph.amount : null;
       let notes = '';
       if (d === 'demand' || other || amount == null) {
+        // Cantidades de tu plan a un toque, con sus marcas de jeringa si hay vial anotado.
+        const v = it.plan.vial, picks = ph.amountMax != null ? [ph.amount, ph.amountMax] : [], ui = (x) => { const q = v && doseVolume(v, x, ph.unit); return q ? ` · ${uiText(q)}` : ''; };
         const res = await dialog(`<form><h2>${esc(L(it.plan))}</h2><p class="small">Tu plan: <strong>${esc(amountText(ph) || '—')}</strong> · ${esc(ph.frequency)}${ph.note ? ` · ${esc(ph.note)}` : ''}</p>
+          ${d === 'demand' ? demandWarnings(it, date, time).map((x) => `<div class="alert aviso">${esc(x)}</div>`).join('') : ''}
+          ${picks.length ? `<div class="row">${picks.map((x) => `<button type="button" class="sec" data-pick="${x}">${esc(amountText({ amount: x, amountMax: null, unit: ph.unit }))}${ui(x)}</button>`).join('')}</div>` : ''}
+          ${v ? '<p class="freq" id="doseUi" aria-live="polite"></p>' : ''}
           <div class="grid">${field(`Cantidad (${esc(ph.unit || 'unidad')})`, inp('amount', amount ?? '', 'type="number" step="any" min="0" inputmode="decimal" required'), true)}${field('Hora', inp('time', time, 'type="time" required'), true)}</div>
           ${other ? field('Día en que la tomaste', inp('day', date, 'type="date" required'), true) + (d === 'other' ? '<p class="small muted">Si la adelantaste o la retrasaste, pon el día real: contará como la toma prevista de este día.</p>' : '') + field('Nota (opcional)', inp('notes', '', 'maxlength="200"')) : ''}
-          ${s.maxPerWeek && it.count >= s.maxPerWeek ? `<div class="alert aviso">Esta semana ya hay ${it.count} tomas y tu protocolo dice «máximo ${s.maxPerWeek} por semana».</div>` : ''}
-          <div class="row"><button class="ok">Guardar</button><button type="button" class="ghost" data-close>Cancelar</button></div></form>`, { onSubmit: (x) => x });
+          <div class="row"><button class="ok">Guardar</button><button type="button" class="ghost" data-close>Cancelar</button></div></form>`, {
+          onOpen: (dl) => {
+            const q = dl.querySelector('[name=amount]'), show = () => { const o = dl.querySelector('#doseUi'); if (o) o.innerHTML = q.value ? `En tu vial: <strong>${esc(ui(q.value).slice(3) || '—')}</strong> (jeringa U-100)` : ''; };
+            $$('[data-pick]', dl).forEach((x) => x.addEventListener('click', () => { q.value = x.dataset.pick; show(); }));
+            q.addEventListener('input', show); show();
+          },
+          onSubmit: (x) => x });
         if (!res) return again();
         amount = res.amount; it._time = res.time; notes = res.notes || ''; it._day = res.day || '';
       }

@@ -1,10 +1,34 @@
 // Ajustes personales del ciclo: cómo sienta cada toma, notas-guía del usuario, cambio de cantidad desde una semana,
 // fecha de inicio de un protocolo y días anteriores al alta. La app registra y muestra; no propone cantidades.
 import { esc, toast, dialog, fmtDate, field, inp, opt, download } from './ui.js';
-import { FEEL, todayISO, toISODate, addDays, planWeek, planEnd, phaseFor, restWindow } from './model.js';
+import { FEEL, todayISO, toISODate, addDays, planWeek, planEnd, phaseFor, restWindow, restText } from './model.js';
 import { missingDoses, slotsOn, MOMENTS, amountText, scheduleFor, parseFrequency, belongsTo, DAY_NAMES } from './schedule.js';
 import { eventsToICS, deliverICS } from './notify.js';
 import { parseFicha, splitFichas, cleanInline } from './text.js';
+
+// ── Fin real del ciclo ── (desde Hoy y desde el plan). Vale para terminar antes y para corregir la fecha después.
+export async function finishDialog(ctx, p, label = p.name || 'plan') {
+  const admins = await ctx.model.list('administrations', ctx.profileId), t = todayISO(), end = planEnd(p);
+  // Si ya fijaste el fin, se propone ese día; si no, el de tu última toma registrada.
+  const last = (p.end && p.end <= t ? p.end : '') || admins.filter((a) => ['realizado', 'retrasado'].includes(a.status) && belongsTo(a, p)).map((a) => a.date).sort().pop() || (end && end < t ? end : t);
+  const rest = p.rest || { n: '', unit: 'semanas' };
+  const ok = await dialog(`<form><h2>Fecha de fin del ciclo</h2><p class="small"><strong>${esc(label)}</strong>${end ? ` · ahora termina el ${esc(fmtDate(end))}` : ''}</p>
+    ${field('Último día que lo tomaste', inp('last', last, 'type="date" required'), true)}
+    <div class="grid">${field('Descanso después', inp('restN', rest.n, 'type="number" min="0"'))}${field('Unidad', `<select name="restUnit">${[['dias', 'días'], ['semanas', 'semanas'], ['meses', 'meses']].map(([k, v]) => opt(k, v, rest.unit)).join('')}</select>`)}</div>
+    <div class="guide" id="finCalc" aria-live="polite"></div>
+    <div class="row"><button class="ok">Guardar</button><button type="button" class="ghost" data-close>Cancelar</button></div></form>`, {
+    onOpen: (dl) => {
+      const calc = () => {
+        const g = (n) => dl.querySelector(`[name=${n}]`).value, r = Number(g('restN')) > 0 ? { n: Number(g('restN')), unit: g('restUnit') } : null, rw = g('last') && r ? restWindow({ ...p, end: g('last'), rest: r }, g('last')) : null;
+        dl.querySelector('#finCalc').innerHTML = rw ? `<p>Descanso de ${esc(restText(r))}: del ${esc(fmtDate(rw.from))} al ${esc(fmtDate(rw.to))}. La app te preguntará si empiezas otro ciclo el <strong>${esc(fmtDate(rw.restart))}</strong>.</p>` : '<p>Sin descanso: el plan se cierra y se sigue viendo hasta ese día.</p>';
+      };
+      dl.querySelector('form').addEventListener('input', calc); calc();
+    },
+    onSubmit: async (d) => { await ctx.model.finishCycle(ctx.profileId, p.id, d.last, { n: d.restN, unit: d.restUnit }); return true; },
+  });
+  if (ok) toast('Fecha de fin guardada');
+  return ok;
+}
 
 // ── Cómo sienta ──
 export const feelChip = (a) => (a?.feel ? ` <span class="chip ${a.feel === 'efectos' ? 'warn' : ''}">${esc(FEEL[a.feel])}</span>` : '');
