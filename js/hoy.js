@@ -93,7 +93,9 @@ export async function hoy(view, r, ctx) {
   // Avisos de Fossify a punto de acabarse (si los actualizas automáticamente).
   const icsUntil = !embed && date === t && (await calendarAuto(ctx)) ? await calendarUntil(ctx) : '';
   const icsPend = !embed && date === t ? await calendarPending(ctx) : null;
-  const icsHTML = icsPend ? `<div class="alert info pend-banner">Tienes avisos descargados sin abrir en Fossify. <button class="sec slim" id="icsOpen">Cómo abrirlos</button></div>` : icsUntil ? `<div class="alert info pend-banner">Tus avisos en Fossify llegan hasta el ${esc(fmtDate(icsUntil))}. <button class="sec slim" id="icsMore">Actualizar</button></div>` : '';
+  // Si tus planes ya no coinciden con lo último enviado, se dice aquí: un toque y queda al día.
+  const icsOld = !embed && date === t && (await calendarAuto(ctx)) ? (await syncCalendar(ctx, { dry: true })).changed : false;
+  const icsHTML = icsOld ? `<div class="alert info pend-banner">Fossify no está al día con tus planes. <button class="sec slim" id="icsMore">Actualizar</button></div>` : icsPend ? `<div class="alert info pend-banner">Tienes avisos descargados sin abrir en Fossify. <button class="sec slim" id="icsOpen">Cómo abrirlos</button></div>` : icsUntil ? `<div class="alert info pend-banner">Tus avisos en Fossify llegan hasta el ${esc(fmtDate(icsUntil))}. <button class="sec slim" id="icsMore">Actualizar</button></div>` : '';
   const head = `<div class="today-head"><h1>${date === t ? 'Hoy' : esc(longDate(date).replace(/^./, (c) => c.toUpperCase()))}</h1>
       ${ag.slots.length ? `<span class="chip ${doneN === ag.slots.length ? 'ok' : ''}">${doneN} de ${ag.slots.length} hechas</span>` : ''}</div>
     <div class="daynav noprint"><a class="btn sec slim" href="#/?d=${addDays(date, -1)}" aria-label="Día anterior">‹</a><span class="muted">${esc(longDate(date))}</span>${date !== t ? '<a class="btn sec slim" href="#/">Hoy</a>' : ''}<a class="btn sec slim" href="#/?d=${addDays(date, 1)}" aria-label="Día siguiente">›</a></div>`;
@@ -158,7 +160,7 @@ export async function hoy(view, r, ctx) {
         <p class="freq">Según tu protocolo puedes volver el ${esc(fmtDate(rw.restart))}${p.repeat ? ' (el ciclo nuevo empieza solo)' : ''}.</p>${!p.repeat && date === rw.to ? ask(p, rw.restart) : ''}`
         : `<p class="freq">Descanso terminado el ${esc(fmtDate(rw.to))}.</p>${ask(p, date)}`}
       <p class="freq">El ciclo terminó el ${esc(fmtDate(planEnd(p)))}. <button class="link" data-fin="${p.id}">¿Fue otro día? Corregir</button></p>
-      <p class="freq"><button class="link" data-ics>Poner el fin y la vuelta en Fossify</button></p></div>`).join('');
+      <p class="freq"><button class="link" data-ics>Poner el inicio, el fin y la vuelta en Fossify</button></p></div>`).join('');
   const pendHTML = pend.length ? `<div class="alert aviso pend-banner"><strong>Tienes ${pend.length} ${pend.length === 1 ? 'toma prevista' : 'tomas previstas'} sin registrar</strong> desde el ${esc(fmtDate(pend[0].date))}. <button class="sec slim" id="pendBtn">Revisar</button></div>` : '';
   const nothing = !ag.slots.length && !ag.weekly.length && !ag.demand.length && !ag.interval.length && !ag.unknown.length && !paused.length && !resting.length;
   view.innerHTML = (embed ? '' : head + pendHTML + icsHTML + runsHTML) + (pausedHTML ? `<h2 class="grp">En pausa</h2>${pausedHTML}` : '') + (restHTML ? `<h2 class="grp">En descanso</h2>${restHTML}` : '') + (nothing ? `<div class="card empty"><p>Nada previsto ${date === t ? 'hoy' : 'este día'}.</p><p><a href="#/biblioteca">Aplicar un protocolo</a></p></div>` : '')

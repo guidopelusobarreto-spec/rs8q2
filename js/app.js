@@ -30,7 +30,7 @@ const ROUTES = {
   viales: VL.viales, protocolos: H.protocolos, ficha: H.ficha, texto: H.texto, mas: H.mas, acerca: H.acerca,
 };
 
-export const APP_VERSION = 'v36 · 28-dic-2026'; // subir junto con CACHE en sw.js
+export const APP_VERSION = 'v37 · 28-dic-2026'; // subir junto con CACHE en sw.js
 export const ctx = { store: null, model: null, profileId: null, ui: null, locked: false, lastActive: Date.now() };
 
 async function loadUI() {
@@ -132,14 +132,18 @@ async function init() {
   ctx.model.onPlansChange = (pid) => {
     if (pid !== ctx.profileId) return;
     clearTimeout(icsTimer);
+    const here = location.hash;
     icsTimer = setTimeout(async () => {
       try {
         const A = await import('./ajustes.js');
         if (!(await A.calendarAuto(ctx))) return;
+        // Si ya estás en otra pantalla o con otra ventana abierta, no se interrumpe: Hoy dirá «Fossify no está al día».
+        if (location.hash !== here || $('#dlg').open) {
+          if (!$('#dlg').open && (location.hash === '#/' || !location.hash)) render(); else if ((await A.syncCalendar(ctx, { dry: true })).changed) toast('Fossify no está al día: actualízalo desde Hoy', 5000);
+          return;
+        }
         const r = await A.syncCalendar(ctx);
-        if (!r?.name) return;
-        // Si tienes otra ventana abierta no se interrumpe: queda el aviso en Hoy.
-        if ($('#dlg').open) toast('Avisos de Fossify descargados: ábrelos desde Hoy', 7000); else { await A.openInFossify(ctx); render(); }
+        if (r?.name) { await A.openInFossify(ctx); render(); }
       } catch (e) { console.warn('Fossify', e); }
     }, 1500);
   };

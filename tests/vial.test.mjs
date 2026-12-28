@@ -160,8 +160,8 @@ test('Fossify: un fin de ciclo corregido a un día ya pasado se manda sin alarma
   assert.ok(r.changed);
   const ev = sent[0].split('BEGIN:VEVENT').slice(1), get = (re) => ev.filter((x) => re.test(x));
   const fin = get(/🏁 Fin del ciclo: BPC-157\. Descanso hasta el 09\/05\/2026/);
-  assert.equal(fin.length, 1); assert.match(fin[0], /DTSTART:20260425T100000/); assert.ok(!fin[0].includes('VALARM'), 'ya pasó: sin alarma');
-  assert.equal(get(/🔁 Mañana termina el descanso: BPC-157/).filter((x) => /DTSTART:20260509T100000/.test(x)).length, 1);
+  assert.equal(fin.length, 1); assert.match(fin[0], /DTSTART:20260425T220000/); assert.ok(!fin[0].includes('VALARM'), 'ya pasó: sin alarma');
+  assert.equal(get(/🔁 Mañana termina el descanso: BPC-157/).filter((x) => /DTSTART:20260509T220000/.test(x)).length, 1);
   const trash = get(/PAPELERA/).join('');
   assert.ok(/🏁 Fin del ciclo: BPC-157/.test(trash) && /⏳ Mañana termina el ciclo: BPC-157/.test(trash), 'se quitan los avisos del fin antiguo');
   assert.equal(get(/PAPELERA/).filter((x) => /💊 BPC-157/.test(x)).length, 2, 'tomas del 26 y el 28');
@@ -195,7 +195,7 @@ test('Fossify: lo descargado y no abierto se vuelve a mandar hasta confirmarlo',
   const n = (x) => (x.match(/PAPELERA/g) || []).length, first = n(sent[1]);
   assert.ok(first >= 5, 'tomas y avisos del fin antiguo');
   const pen = await calendarPending(ctx);
-  assert.equal(pen.name, 'avisos_tomas_2.ics'); assert.deepEqual(pen.check.map((x) => x.d), ['2026-04-25', '2026-05-09']);
+  assert.equal(pen.name, 'avisos_tomas_2.ics'); assert.deepEqual(pen.check.map((x) => x.d), ['2026-04-01', '2026-04-25', '2026-05-09']);
   await syncCalendar(ctx, { deliver, force: true });
   assert.equal(n(sent[2]), first, 'sin confirmar: las correcciones van otra vez');
   await calendarOpened(ctx); await syncCalendar(ctx, { deliver, force: true });
@@ -211,4 +211,34 @@ test('recordatorios al calendario: solo tu texto, con fin y marca para actualiza
   const { remindersToICS } = await import('../js/notify.js');
   const ics = remindersToICS([{ reminder: { id: 'r1', enabled: true, label: 'Mi aviso', times: ['21:30'], days: [5], startDate: '2026-04-03', endDate: '2026-04-24' } }]);
   assert.ok(!/Perfil|undefined/.test(ics)); assert.match(ics, /SUMMARY:Mi aviso/); assert.match(ics, /UNTIL=20260424T235959/); assert.match(ics, /LAST-MODIFIED:\d{8}T\d{6}Z/);
+});
+
+test('Fossify: inicio y fin de cada ciclo se anotan solos; si cambian de fecha se mueven', async () => {
+  const { syncCalendar, calendarEvents, dosesUntil } = await import('../js/ajustes.js');
+  const { m, a } = await mk('2026-04-01');
+  const ctx = { model: m, store: m.store, profileId: a.id }, sent = [], deliver = async (ics, base) => { sent.push(ics); return { shared: false, name: base }; };
+  const at = (d) => { m.now = () => new Date(`${d}T12:00:00`); m.today = () => d; };
+  const ev = (i) => sent[i].split('BEGIN:VEVENT').slice(1).map((x) => [x.match(/DTSTART:(\S+)/)[1], x.match(/SUMMARY:([^\r]*)/)[1], x.includes('VALARM')]);
+  at('2026-04-01');
+  const p = await m.addPlan(a.id, { mode: 'duracion', name: 'Uno', start: '2026-04-01', duration: 4, durationUnit: 'semanas', productId: 'bpc5', phases: [ph(1, 4, 100, null, 'mcg', '1 vez al día a las 21:30')] }); // sin descanso
+  const c = await m.addPlan(a.id, { mode: 'continuo', name: 'Dos', start: '2026-04-01', productId: 'tb5', phases: [ph(1, null, 2, null, 'mg', '1 vez al día a las 09:00')] });
+  assert.equal((await syncCalendar(ctx, { deliver, dry: true })).changed, false, 'si nunca enviaste nada, no molesta');
+  await syncCalendar(ctx, { deliver });
+  const cyc = ev(0).filter((x) => !x[1].startsWith('💊'));
+  assert.deepEqual(cyc, [['20260401T220000', '▶️ Inicio del ciclo: BPC-157', true], ['20260427T220000', '⏳ Mañana termina el ciclo: BPC-157', true], ['20260428T220000', '🏁 Fin del ciclo: BPC-157', true]], 'el uso continuo no es un ciclo');
+  assert.equal(dosesUntil([p, c], '2026-04-01'), '2026-04-28', 'el uso continuo sigue después de lo enviado: hay que avisar');
+  at('2026-04-30');
+  assert.equal((await syncCalendar(ctx, { deliver, dry: true })).changed, false, 'acaba en su fecha: ya estaba anotado');
+  // se corrige el inicio: el anterior, aunque ya pasó, se quita
+  await m.updatePlan(a.id, p.id, { start: '2026-04-03', end: '2026-04-28' });
+  assert.equal((await syncCalendar(ctx, { deliver, dry: true })).changed, true); assert.equal(sent.length, 1, 'dry no envía');
+  await syncCalendar(ctx, { deliver });
+  const ini = ev(1).filter((x) => /Inicio del ciclo/.test(x[1]));
+  assert.deepEqual(ini.map((x) => [x[0], x[2]]).sort(), [['20000101T000000', false], ['20260403T220000', false]]);
+  // cerrado con último día: su fin se mueve a ese día y no queda nada más suyo
+  await m.closePlan(a.id, p.id, true, '2026-04-20'); await syncCalendar(ctx, { deliver });
+  assert.deepEqual(ev(2).filter((x) => /Fin del ciclo/.test(x[1])).map((x) => x[0]).sort(), ['20000101T000000', '20260420T220000']);
+  const q = (await m.list('plans', a.id)).find((x) => x.id === p.id);
+  assert.deepEqual(calendarEvents([q], () => 'X', '2026-04-30').map((e) => e.title), ['▶️ Inicio del ciclo: X', '🏁 Fin del ciclo: X']);
+  assert.equal(calendarEvents([q], () => 'X', '2026-09-30').length, 0, 'a las 12 semanas deja de mandarse (en Fossify se queda)');
 });

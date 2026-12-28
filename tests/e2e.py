@@ -668,6 +668,9 @@ with sync_playwright() as p:
     page.locator('dialog[open] button:has-text("Importar")').last.click(); page.wait_for_timeout(400)
     go(page, '#/planes'); page.wait_for_timeout(300)
     ok('importador crea el plan', 'Importado E2E' in page.inner_text('main'))
+    page.wait_for_timeout(1800); t = dlg(page).inner_text() if dlg(page).is_visible() else ''
+    ok('Fossify: un ciclo nuevo anota solo su inicio y su fin', '▶️ Inicio del ciclo' in t and '🏁 Fin del ciclo' in t)
+    if t: dlg(page).locator('button:has-text("Ya lo importé")').click(); page.wait_for_timeout(300)
 
     # anchos 320 y 360: sin desbordamiento horizontal
     go(page, '#/planes'); page.wait_for_timeout(300); page.locator('main a', has_text='BPC-157').first.click(); page.wait_for_timeout(400)
