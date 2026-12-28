@@ -206,3 +206,9 @@ test('Fossify: lo descargado y no abierto se vuelve a mandar hasta confirmarlo',
   assert.match(sent[4], /🗑 Libre — 🔁 Mañana termina el descanso: BPC-157\. Decide si empiezas otro ciclo el 13\/05\/2026/, 'también el aviso futuro del fin antiguo');
   assert.equal(n(sent[4]), first);
 });
+
+test('recordatorios al calendario: solo tu texto, con fin y marca para actualizar', async () => {
+  const { remindersToICS } = await import('../js/notify.js');
+  const ics = remindersToICS([{ reminder: { id: 'r1', enabled: true, label: 'Mi aviso', times: ['21:30'], days: [5], startDate: '2026-04-03', endDate: '2026-04-24' } }]);
+  assert.ok(!/Perfil|undefined/.test(ics)); assert.match(ics, /SUMMARY:Mi aviso/); assert.match(ics, /UNTIL=20260424T235959/); assert.match(ics, /LAST-MODIFIED:\d{8}T\d{6}Z/);
+});

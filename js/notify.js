@@ -84,10 +84,12 @@ export async function tryPeriodicSync() {
 // ── .ics: los recordatorios pasan al calendario de Android, que avisa aunque la app esté cerrada ──
 export const icsEsc = (s) => String(s).replace(/[\\;,]/g, (c) => '\\' + c).replace(/\n/g, '\\n');
 const DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+// Sin nombre de perfil ni texto añadido: al calendario solo va lo que escribiste. LAST-MODIFIED hace que, al reimportar, Fossify
+// actualice el recordatorio que ya tenía (por ejemplo, con su fecha de fin) en vez de ignorarlo.
 export function remindersToICS(items) {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//registro-sustancias//ES', 'CALSCALE:GREGORIAN'];
-  for (const { reminder: r, profileName } of items) {
+  for (const { reminder: r } of items) {
     if (!r.enabled) continue;
     for (const t of r.times) {
       const [hh, mm] = t.split(':');
@@ -95,9 +97,9 @@ export function remindersToICS(items) {
       const rule = ['FREQ=' + (r.days?.length ? 'WEEKLY' : 'DAILY')];
       if (r.days?.length) rule.push('BYDAY=' + r.days.map((d) => DAYS[d]).join(','));
       if (r.endDate) rule.push('UNTIL=' + r.endDate.replace(/-/g, '') + 'T235959');
-      lines.push('BEGIN:VEVENT', `UID:${r.id}-${hh}${mm}@registro-sustancias`, `DTSTAMP:${stamp}`,
+      lines.push('BEGIN:VEVENT', `UID:${r.id}-${hh}${mm}@registro-sustancias`, `DTSTAMP:${stamp}`, `LAST-MODIFIED:${stamp}`,
         `DTSTART:${start}T${hh}${mm}00`, 'DURATION:PT5M', `RRULE:${rule.join(';')}`,
-        `SUMMARY:${icsEsc(r.label)}`, `DESCRIPTION:${icsEsc(`Perfil: ${profileName}. Recordatorio sin cantidad: confirma en la app lo que hayas hecho.`)}`,
+        `SUMMARY:${icsEsc(r.label)}`,
         'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:PT0M', `DESCRIPTION:${icsEsc(r.label)}`, 'END:VALARM', 'END:VEVENT');
     }
   }

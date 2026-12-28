@@ -140,6 +140,7 @@ with sync_playwright() as p:
     with page.expect_download() as dl: page.click('#ics')
     ics = open(dl.value.path(), encoding='utf-8').read()
     ok('.ics válido con alarma y sin cantidad', ics.startswith('BEGIN:VCALENDAR') and ics.count('BEGIN:VEVENT') == 2 and 'BEGIN:VALARM' in ics and 'RRULE:FREQ=WEEKLY;BYDAY=MO' in ics)
+    ok('.ics de recordatorios: sin el nombre del perfil y actualizable', 'Perfil' not in ics and 'Ana' not in ics and ics.count('LAST-MODIFIED:') == 2)
 
     # PCT
     go(page, '#/pct'); page.click('#new'); d = dlg(page)

@@ -365,9 +365,7 @@ export async function recordatorios(view, r, ctx) {
     (await navigator.serviceWorker.ready).showNotification('Prueba de aviso', { body: 'Las notificaciones funcionan en este dispositivo.' });
   });
   $('#ics').addEventListener('click', async () => {
-    const profs = await m.profiles();
-    const items = [];
-    for (const p of profs) for (const x of await m.list('reminders', p.id)) items.push({ reminder: x, profileName: p.name });
+    const items = (await m.list('reminders', ctx.profileId)).map((reminder) => ({ reminder })); // solo los de la persona elegida
     if (!items.length) return toast('No hay recordatorios');
     download(`recordatorios-${todayISO()}.ics`, remindersToICS(items), 'text/calendar');
   });
