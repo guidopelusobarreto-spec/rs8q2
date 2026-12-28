@@ -4,6 +4,7 @@ import { parseImportText, importPlans, parsePhaseLine, phaseText, PLAN_MODES, PC
 import { pauseText, pauseDialog, resumeDialog, removePauseDialog, editPauseDialog } from './pausas.js';
 import { notesList, noteDialog, feelTable, adjustDialog, startDialog, backfillDialog, guideContext, guideHTML, switchDialog, calendarDialog, finishDialog } from './ajustes.js';
 import { vialCard, vialDialog } from './vial.js';
+import { subKey } from './viales.js';
 import { COLLECTIONS } from './store.js';
 import { WHO_ACTIVITY, EMERGENCY } from './safety.js';
 import { productOptions, alertBox, dehydration, DEHYDRATION_TEXT, ruoBadge } from './views1.js';
@@ -156,7 +157,7 @@ export async function planDetalle(view, r, ctx) {
       <h3>El ciclo</h3><div class="row">${p.nextPlanId || !(p.rest || end) ? '' : `<button id="finishBtn" class="sec">${end && t > end ? 'Corregir la fecha de fin' : 'Terminar el ciclo'}</button>`}<button id="startBtn" class="sec">Fecha de inicio${sibs.length > 1 ? ' del protocolo' : ''}</button>${p.closed || p.nextPlanId ? '' : '<button id="restartBtn" class="sec">Empezar de nuevo (semana 1)</button>'}${p.closed ? '' : '<button id="switchBtn" class="sec">Cambiar de protocolo</button>'}<button id="close" class="sec">${p.closed ? 'Reabrir' : 'Cerrar plan'}</button></div>
       <h3>Las tomas</h3><div class="row"><button id="fixAmtBtn" class="sec">Corregir cantidades registradas</button>${p.start < t ? '<button id="backBtn" class="sec">Días anteriores</button>' : ''}</div>
       <h3>Avisos y otros</h3><div class="row">${p.closed ? '' : '<button id="icsBtn" class="sec">Avisos en Fossify</button>'}<button id="edit" class="sec">Editar todos los datos</button>${lastReview ? `<button id="rev" class="sec">Marcar revisión del ${fmtDate(lastReview)} como hecha</button>` : ''}<a class="btn sec" href="#/pct?ciclo=${p.id}">Seguimiento postciclo</a></div></div>
-    ${p.vial || p.prep || /vial/i.test(prod?.form || '') ? vialCard(p, admins, t) : ''}
+    ${p.vial || p.prep || /vial/i.test(prod?.form || '') ? vialCard(p, admins, t, subKey(prod?.substance || p.substance)) : ''}
     ${protoHTML ? `<div class="card" id="protocolo"><h2 style="margin-top:0">Tu protocolo (guía)</h2>${protoHTML}</div>` : ''}
     ${pausesCard}
     <div class="card" id="notas"><h2 style="margin-top:0">Tus notas (guía)</h2><p class="small muted">Las escribes tú; salen en Hoy cuando toca (siempre, en unas semanas o durante una pausa).</p>

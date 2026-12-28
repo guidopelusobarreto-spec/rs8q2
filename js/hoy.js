@@ -25,7 +25,7 @@ const longDate = (d) => new Date(d + 'T12:00:00').toLocaleDateString('es-ES', { 
 const GROUPS = [['manana', 'Mañana'], ['mediodia', 'Mediodía'], ['tarde', 'Tarde'], ['noche', 'Noche'], ['', 'Sin hora fija']];
 const groupOf = (s) => s.moment || (s.time ? (s.time < '12:00' ? 'manana' : s.time < '15:00' ? 'mediodia' : s.time < '20:00' ? 'tarde' : 'noche') : '');
 export const LEGAL = `<ul class="small">
-  <li>La app <strong>registra y organiza</strong> lo que escribe cada persona. No propone cantidades, pautas, postciclo ni preparación. Lo único que calcula son las marcas de la jeringa con los mg y los ml del vial que tú escribes: compruébalas siempre.</li>
+  <li>La app <strong>registra y organiza</strong> lo que escribe cada persona. No propone cantidades, pautas, postciclo ni cuánta agua añadir a un vial. Lo único que calcula son las marcas de la jeringa con los mg del vial y los ml de agua que elijas tú: compruébalas siempre. Los pasos de «Viales» son normas generales de higiene, con su fuente.</li>
   <li>Las sustancias de investigación (RUO) no son medicamentos autorizados. Registrar algo no demuestra que sea seguro, puro ni adecuado.</li>
   <li>Los avisos solo comparan tus registros con tu propio plan. Ante cualquier síntoma o duda, consulta a un profesional sanitario (urgencias: <a href="tel:112">112</a>).</li>
   <li>Los datos se guardan <strong>solo en este dispositivo</strong>, sin cifrar: el PIN bloquea la pantalla, no cifra.</li></ul>`;
@@ -322,6 +322,7 @@ export async function texto(view, r, ctx) {
 export async function mas(view) {
   view.innerHTML = `<h1>Más</h1><div class="card menu-list">
     <a href="#/registro"><span>Registro completo<span class="small">Toma suelta, con lote, síntomas y observaciones</span></span></a>
+    <a href="#/viales"><span>Preparar viales<span class="small">Agua, marcas de la jeringa, pasos y caducidad</span></span></a>
     <a href="#/recordatorios"><span>Recordatorios<span class="small">Avisos y exportación al calendario (.ics)</span></span></a>
     <a href="#/catalogo"><span>Catálogo<span class="small">Presentaciones y lotes</span></span></a>
     <a href="#/perfiles"><span>Personas</span></a>

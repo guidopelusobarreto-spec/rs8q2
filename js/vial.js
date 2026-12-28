@@ -12,6 +12,8 @@ const toMg = (amount, unit) => {
   if (amount === '' || amount == null || !Number.isFinite(n)) return null;
   return u === 'mg' ? n : ['mcg', 'µg', 'ug'].includes(u) ? n / 1000 : null; // otras unidades no se convierten
 };
+// Días de uso por defecto: 28 (norma general de viales con conservante); tesamorelina, 7 (ficha oficial de Egrifta WR).
+export const vialDays = (productId) => (/^tesa/.test(productId || '') ? 7 : 28);
 export const vialConc = (v) => (Number(v?.mg) > 0 && Number(v?.ml) > 0 ? Number(v.mg) / Number(v.ml) : null); // mg/ml
 export const vialExpiry = (v) => addDays(v.date, Number(v.days) || 28);
 // Volumen de una cantidad: ml y marcas de una jeringa de insulina U-100 (100 marcas = 1 ml).
@@ -47,23 +49,25 @@ export function vialBox(plan, phase, admins, today = todayISO()) {
 }
 
 // Tarjeta del plan.
-export function vialCard(plan, admins, today = todayISO()) {
+export function vialCard(plan, admins, today = todayISO(), vkey = '') {
   const v = plan.vial, s = v && vialStatus(plan, admins, today), rows = v ? phaseDoses(v, plan.phases || []) : [];
   return `<div class="card" id="vial"><h2 style="margin-top:0">Preparación del vial</h2>
     ${v ? `<dl class="kv"><dt>Vial</dt><dd>${n2(v.mg)} mg + ${n2(v.ml)} ml de agua = <strong>${n2(s.conc)} mg/ml</strong></dd>
         <dt>Preparado</dt><dd>${esc(fmtDate(v.date))}${v.time ? ` a las ${esc(v.time)}` : ''}</dd>
         <dt>Caduca</dt><dd>${esc(fmtDate(s.expires))} ${s.expired ? '<span class="chip bad">Caducado</span>' : `(${s.daysLeft === 0 ? 'hoy' : `quedan ${s.daysLeft} ${s.daysLeft === 1 ? 'día' : 'días'}`})`}</dd>
+        <dt>Escribe en el vial</dt><dd><strong>${n2(s.conc)} mg/ml · ${esc(fmtDate(v.date).slice(0, 5))} → ${esc(fmtDate(s.expires).slice(0, 5))}</strong></dd>
         <dt>Queda</dt><dd>unos ${n2(s.left)} mg (${s.doses} ${s.doses === 1 ? 'toma registrada' : 'tomas registradas'} de este vial)</dd></dl>
       ${rows.length ? `<div class="table-wrap"><table class="vial-table"><thead><tr><th>Cantidad</th><th>Jeringa U-100</th><th>Volumen</th></tr></thead><tbody>${rows.map((x) => `<tr><th scope="row">${esc(amountText({ amount: x.amount, amountMax: null, unit: x.unit }))}</th><td><strong>${uiText(x.vol)}</strong></td><td>${n2(x.vol.ml)} ml</td></tr>`).join('')}</tbody></table></div>` : ''}
       <p class="small muted">Cálculo con los datos que escribiste. «UI» son las marcas de una jeringa de insulina U-100 (100 marcas = 1 ml).</p>`
     : `<p class="muted">${plan.prep ? `Sin preparar. Tu protocolo: ${n2(plan.prep.mg)} mg con ${n2(plan.prep.ml)} ml de agua bacteriostática, ${plan.prep.days} días en nevera.` : 'Sin datos. Anota los mg del vial y los ml de agua y la app calcula las marcas de la jeringa.'}</p>`}
-    ${plan.closed ? '' : `<div class="row noprint"><button class="${v ? 'sec' : 'ok'}" data-vial="${plan.id}">${v ? 'Preparar otro vial' : 'Anotar vial preparado'}</button>${v ? '<button class="ghost" id="vialFix">Corregir este vial</button>' : ''}</div>`}
+    ${plan.closed ? '' : `<div class="row noprint"><button class="${v ? 'sec' : 'ok'}" data-vial="${plan.id}">${v ? 'Preparar otro vial' : 'Anotar vial preparado'}</button>${v ? '<button class="ghost" id="vialFix">Corregir este vial</button>' : ''}<a class="btn sec" href="#/viales/${encodeURIComponent(vkey)}">Cómo se prepara</a></div>`}
     ${plan.pastVials?.length ? `<details><summary>Viales anteriores (${plan.pastVials.length})</summary><ul class="small">${plan.pastVials.map((x) => `<li>${esc(fmtDate(x.date))}: ${n2(x.mg)} mg + ${n2(x.ml)} ml</li>`).join('')}</ul></details>` : ''}</div>`;
 }
 
 // Anotar un vial nuevo o corregir el actual, con el cálculo a la vista antes de guardar.
-export async function vialDialog(ctx, plan, { fix = false } = {}) {
-  const cur = fix ? plan.vial : null, base = cur || plan.vial || plan.prep || {};
+export async function vialDialog(ctx, plan, { fix = false, preset = null } = {}) {
+  const cur = fix ? plan.vial : null, own = (await ctx.model.product(plan.productId))?.unitContent;
+  const base = cur || preset || plan.vial || plan.prep || { mg: own ?? '', days: vialDays(plan.productId) };
   const now = new Date().toTimeString().slice(0, 5);
   const ok = await dialog(`<form><h2>${fix ? 'Corregir el vial' : 'Vial preparado'}</h2>
     <div class="grid">${field('Contenido del vial (mg)', inp('mg', base.mg ?? '', 'type="number" step="any" min="0" inputmode="decimal" required'), true)}${field('Agua añadida (ml)', inp('ml', base.ml ?? '', 'type="number" step="any" min="0" inputmode="decimal" required'), true)}</div>

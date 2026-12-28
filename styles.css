@@ -245,3 +245,16 @@ h3.pend-h { margin: .8rem 0 .2rem; }
 #acciones h2 + h3 { margin-top: .2rem; }
 #acciones { scroll-margin-top: 4rem; }
 .vial .link { vertical-align: baseline; }
+
+/* botón y pantalla de viales */
+#vialBtn { border-radius: 99px; } #vialBtn svg { width: 1.15rem; height: 1.15rem; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+#vialBtn.on { background: var(--accent); color: var(--accent-ink); }
+.vialc { scroll-margin-top: 4rem; } .vialc > summary { cursor: pointer; } .vialc > summary .chip { margin-top: .2rem; }
+.vial-table td.warn { color: var(--warn); } .vial-table td.bad { color: var(--bad); }
+.vial-table tr.now th, .vial-table tr.now td { background: var(--accent-soft); } .vial-table tr.conc td, .vial-table tr.conc th { color: var(--muted); font-weight: 400; font-size: .8rem; }
+.vialc ul.use { padding-left: 1.1rem; margin: .3rem 0; } .vialc .steps { margin: .6rem 0; } .vialc .steps li { margin: .35rem 0; } .vialc ol { padding-left: 1.3rem; }
+.vial-table.water th, .vial-table.water td { white-space: nowrap; overflow-wrap: normal; padding: .45rem .35rem; } .vial-table.water caption { text-align: left; font-size: .85rem; color: var(--muted); padding-bottom: .2rem; }
+select.who { min-width: 0; } #vialBtn { flex: none; }
+@media (max-width: 420px) { header.top:has(#installBtn:not([hidden])) { gap: .2rem; } header.top:has(#installBtn:not([hidden])) #vialBtn span { display: none; }
+  header.top:has(#installBtn:not([hidden])) .slim { padding: .2rem .45rem; } header.top:has(#installBtn:not([hidden])) select.who { padding: .2rem 1.2rem .2rem .55rem; } }
+@media (max-width: 340px) { .vial-table.water th, .vial-table.water td { padding: .4rem .2rem; font-size: .85rem; } }

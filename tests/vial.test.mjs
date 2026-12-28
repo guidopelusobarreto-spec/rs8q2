@@ -126,3 +126,19 @@ test('biblioteca real: los modelos con preparación la pasan al plan', { skip: !
   assert.ok(JSON.stringify(protocolFicha(await m.libraryInfo(), p, 'hombre')).includes(`${t.items[0].ficha}. `));
   assert.equal(validCambios(lib.cambios).length, (lib.cambios || []).length);
 });
+
+test('viales: tomas que caben antes de caducar y lo que se tira', async () => {
+  const { dosesInDays, vialUse, vialList } = await import('../js/viales.js');
+  const { vialDays } = await import('../js/vial.js');
+  const n = (t, d = 28) => dosesInDays(parseFrequency(t), d);
+  assert.deepEqual([n('1 vez al día'), n('2 veces al día'), n('1 vez por semana'), n('1 vez cada 2 días'), n('3 veces por semana (L-M-V)'), n(DEM), n('')], [28, 56, 4, 14, 12, 8, null]);
+  assert.deepEqual(vialUse(10, 100, 'mcg', parseFrequency('1 vez cada 2 días'), 28), { perVial: 100, n: 14, runsOut: false, left: 8.6 });
+  assert.deepEqual(vialUse(10, 5, 'mg', parseFrequency('3 veces por semana (L-M-V)'), 28), { perVial: 2, n: 2, runsOut: true, left: 0 });
+  assert.equal(vialUse(10, 5, 'gotas', parseFrequency('1 vez al día'), 28), null);
+  assert.deepEqual([vialDays('tesa10'), vialDays('bpc5')], [7, 28]);
+  const { m, a } = await mk('2026-05-04');
+  await m.addPlan(a.id, { mode: 'continuo', start: '2026-05-01', productId: 'reta30', phases: [ph(1, 4, 1, null, 'mg', '1 vez por semana'), ph(5, null, 3, null, 'mg', '1 vez por semana')] });
+  const l = await vialList({ model: m, store: m.store, profileId: a.id });
+  assert.deepEqual([l[0].key, l[0].sel.id, l[0].from, l[0].rows.map((x) => x.amount)], ['retatrutida', 'reta30', 'plan', [1, 3]]);
+  assert.ok(l.every((g) => g.vials.every((p) => p.unitContent > 0)) && !l.some((g) => /cosm/i.test(g.name)));
+});
