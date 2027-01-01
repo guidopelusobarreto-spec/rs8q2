@@ -253,9 +253,13 @@ h3.pend-h { margin: .8rem 0 .2rem; }
 .vial-table td.warn { color: var(--warn); } .vial-table td.bad { color: var(--bad); }
 .vial-table tr.now th, .vial-table tr.now td { background: var(--accent-soft); } .vial-table tr.conc td, .vial-table tr.conc th { color: var(--muted); font-weight: 400; font-size: .8rem; }
 .vialc ul.use { padding-left: 1.1rem; margin: .3rem 0; } .vialc .steps { margin: .6rem 0; } .vialc .steps li { margin: .35rem 0; } .vialc ol { padding-left: 1.3rem; }
-.vial-table.water th, .vial-table.water td { white-space: nowrap; overflow-wrap: normal; padding: .45rem .35rem; } .vial-table.water caption { text-align: left; font-size: .85rem; color: var(--muted); padding-bottom: .2rem; }
+.vial-table.water th, .vial-table.water td { white-space: nowrap; overflow-wrap: normal; padding: .45rem .22rem; } .vial-table.water caption { text-align: left; font-size: .85rem; color: var(--muted); padding-bottom: .2rem; }
 select.who { min-width: 0; } #vialBtn { flex: none; }
 @media (max-width: 420px) { header.top:has(#installBtn:not([hidden])) { gap: .2rem; } header.top:has(#installBtn:not([hidden])) #vialBtn span { display: none; }
   header.top:has(#installBtn:not([hidden])) .slim { padding: .2rem .45rem; } header.top:has(#installBtn:not([hidden])) select.who { padding: .2rem 1.2rem .2rem .55rem; } }
-@media (max-width: 340px) { .vial-table.water th, .vial-table.water td { padding: .4rem .2rem; font-size: .85rem; } }
+@media (max-width: 340px) { .vial-table.water th, .vial-table.water td { padding: .4rem .1rem; font-size: .82rem; } }
 .fname { overflow-wrap: anywhere; }
+/* agua propuesta */
+.reco { border: 2px solid var(--accent); border-radius: 1rem; padding: .7rem .9rem; margin: .6rem 0; } .reco p { margin: .25rem 0; } .reco .big { font-size: 1.15rem; } .reco .big strong { font-size: 1.6rem; color: var(--accent); }
+.reco ul { margin: .3rem 0; } .reco li { padding: .1rem 0; } .reco li.now { font-weight: 700; }
+.vial-table td.off { color: var(--muted); font-weight: 400; } .vial-table th.best { color: var(--accent); } .vial-table .best { border-left: 2px solid var(--accent); border-right: 2px solid var(--accent); }

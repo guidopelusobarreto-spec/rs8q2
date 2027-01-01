@@ -492,7 +492,8 @@ export class Model {
     must(Number.isInteger(days) && days > 0, 'Días hasta caducar no válidos');
     must(isDate(d.date) && d.date <= this.today(), 'El día de preparación no puede ser futuro');
     if (d.time) must(/^\d{2}:\d{2}$/.test(d.time), 'Hora no válida');
-    const vial = { mg, ml, days, date: d.date, time: d.time || '' };
+    const shared = (Array.isArray(d.shared) ? d.shared : []).filter((x) => x?.profileId && x?.planId).map(({ profileId: a, planId: b }) => ({ profileId: a, planId: b }));
+    const vial = { mg, ml, days, date: d.date, time: d.time || '', ...(shared.length ? { shared } : {}) };
     return this.updatePlan(profileId, planId, { vial, pastVials: !fix && p.vial ? [p.vial, ...(p.pastVials || [])] : p.pastVials || [] });
   }
   // Terminar el ciclo en tu último día real (antes o después de lo previsto): el descanso de tu protocolo empieza al día siguiente

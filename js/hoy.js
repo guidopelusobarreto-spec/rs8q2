@@ -3,7 +3,7 @@ import { esc, $, $$, toast, dialog, fmtDate, field, inp } from './ui.js';
 import { todayISO, planEnd, planBaseEnd, diffDays, addDays, planWeek, pausedOn, pausesOf, notesFor, restWindow, restText } from './model.js';
 import { pauseText, pauseDialog, resumeDialog } from './pausas.js';
 import { feelChip, feelDialog, guideBox, startDialog, guideContext, guideHTML, switchDialog, pendingDoses, reviewDialog, quickDialog, calendarDialog, calendarAuto, calendarUntil, calendarPending, openInFossify, syncCalendar, finishDialog } from './ajustes.js';
-import { vialBox, vialDialog, doseVolume, uiText } from './vial.js';
+import { vialBox, vialDialog, doseVolume, uiText, withShared } from './vial.js';
 import { MOMENTS, scheduleText, amountText, adherence, totalWeeks, substanceWeek, substanceWeekText, realAmount, doneWhen, demandWarnings } from './schedule.js';
 import { fmtDoc, fichaHTML, splitFichas, cleanInline } from './text.js';
 import { productOptions, exceedFlow } from './views1.js';
@@ -25,7 +25,7 @@ const longDate = (d) => new Date(d + 'T12:00:00').toLocaleDateString('es-ES', { 
 const GROUPS = [['manana', 'Mañana'], ['mediodia', 'Mediodía'], ['tarde', 'Tarde'], ['noche', 'Noche'], ['', 'Sin hora fija']];
 const groupOf = (s) => s.moment || (s.time ? (s.time < '12:00' ? 'manana' : s.time < '15:00' ? 'mediodia' : s.time < '20:00' ? 'tarde' : 'noche') : '');
 export const LEGAL = `<ul class="small">
-  <li>La app <strong>registra y organiza</strong> lo que escribe cada persona. No propone cantidades, pautas, postciclo ni cuánta agua añadir a un vial. Lo único que calcula son las marcas de la jeringa con los mg del vial y los ml de agua que elijas tú: compruébalas siempre. Los pasos de «Viales» son normas generales de higiene, con su fuente.</li>
+  <li>La app <strong>registra y organiza</strong> lo que escribe cada persona. No propone cantidades, pautas ni postciclo. Lo único que calcula es aritmética: las marcas de la jeringa con los mg del vial y los ml de agua, y con qué agua tus cantidades caen en una raya entera. No es una preparación oficial: compruébalo siempre. Los pasos de «Viales» son normas generales de higiene, con su fuente.</li>
   <li>Las sustancias de investigación (RUO) no son medicamentos autorizados. Registrar algo no demuestra que sea seguro, puro ni adecuado.</li>
   <li>Los avisos solo comparan tus registros con tu propio plan. Ante cualquier síntoma o duda, consulta a un profesional sanitario (urgencias: <a href="tel:112">112</a>).</li>
   <li>Los datos se guardan <strong>solo en este dispositivo</strong>, sin cifrar: el PIN bloquea la pantalla, no cifra.</li></ul>`;
@@ -80,7 +80,8 @@ export async function hoy(view, r, ctx) {
   const [ag, plans] = [await m.agenda(pid, date), await m.list('plans', pid)];
   const labels = await m.planLabels(plans), admins = await m.list('administrations', pid);
   const L = (p) => labels.get(p.id);
-  const vial = (p, ph) => (date === t && !p.closed ? vialBox(p, ph, admins, t) : '');
+  const vadmins = await withShared(ctx, plans, admins);
+  const vial = (p, ph) => (date === t && !p.closed ? vialBox(p, ph, vadmins, t) : '');
   const runs = runsOf(plans, labels);
   const active = runs.filter((x) => x.start <= addDays(date, 14) && (!x.end || x.end >= date));
   const paused = pausedGroups(runs, date);

@@ -132,8 +132,8 @@ test('viales: tomas que caben antes de caducar y lo que se tira', async () => {
   const { vialDays } = await import('../js/vial.js');
   const n = (t, d = 28) => dosesInDays(parseFrequency(t), d);
   assert.deepEqual([n('1 vez al día'), n('2 veces al día'), n('1 vez por semana'), n('1 vez cada 2 días'), n('3 veces por semana (L-M-V)'), n(DEM), n('')], [28, 56, 4, 14, 12, 8, null]);
-  assert.deepEqual(vialUse(10, 100, 'mcg', parseFrequency('1 vez cada 2 días'), 28), { perVial: 100, n: 14, runsOut: false, left: 8.6 });
-  assert.deepEqual(vialUse(10, 5, 'mg', parseFrequency('3 veces por semana (L-M-V)'), 28), { perVial: 2, n: 2, runsOut: true, left: 0 });
+  assert.deepEqual(vialUse(10, 100, 'mcg', parseFrequency('1 vez cada 2 días'), 28), { perVial: 100, n: 14, runsOut: false, left: 8.6, edge: true });
+  assert.deepEqual(vialUse(10, 5, 'mg', parseFrequency('3 veces por semana (L-M-V)'), 28), { perVial: 2, n: 2, runsOut: true, left: 0, edge: false });
   assert.equal(vialUse(10, 5, 'gotas', parseFrequency('1 vez al día'), 28), null);
   assert.deepEqual([vialDays('tesa10'), vialDays('bpc5')], [7, 28]);
   const { m, a } = await mk('2026-05-04');
@@ -241,4 +241,40 @@ test('Fossify: inicio y fin de cada ciclo se anotan solos; si cambian de fecha s
   const q = (await m.list('plans', a.id)).find((x) => x.id === p.id);
   assert.deepEqual(calendarEvents([q], () => 'X', '2026-04-30').map((e) => e.title), ['▶️ Inicio del ciclo: X', '🏁 Fin del ciclo: X']);
   assert.equal(calendarEvents([q], () => 'X', '2026-09-30').length, 0, 'a las 12 semanas deja de mandarse (en Fossify se queda)');
+});
+
+test('agua: la que deja todas las cantidades en una raya entera', async () => {
+  const { rankWater, waterFor } = await import('../js/vial.js');
+  const mg = (...xs) => xs.map((amount) => ({ amount, unit: 'mg' })), mcg = (x) => [{ amount: x, unit: 'mcg' }], best = (v, d) => { const b = rankWater(v, d)[0]; return [b.ml, b.exact, b.conc]; };
+  for (const [v, ml] of [[10, 1], [15, 1.5], [20, 2], [30, 3]]) assert.deepEqual(best(v, mg(1, 2, 2.5, 3, 4, 6)), [ml, true, 10], `${v} mg: 10 UI = 1 mg`);
+  assert.deepEqual(best(5, mcg(250)), [2, true, 2.5]); // 10 UI
+  assert.deepEqual(best(10, mg(1.75, 2)), [2, true, 5]); // 35 y 40 UI
+  assert.deepEqual(best(50, mg(2)), [2.5, true, 20]); // 10 UI
+  assert.equal(waterFor(15, mg(1, 2), 1).exact, false); assert.equal(waterFor(15, mg(1, 2), 2).exact, false); assert.equal(waterFor(15, mg(1, 2), 3).exact, true);
+  assert.equal(waterFor(10, mcg(200), 2.5).even, false, '5 UI: impar'); assert.equal(waterFor(10, mcg(200), 2).even, true);
+  assert.equal(waterFor(15, mg(6), 3).fits, false, '120 UI no caben'); assert.equal(waterFor(10, [{ amount: 5, unit: 'gotas' }], 2), null);
+});
+test('viales: si una cantidad se repite en otra fase, cuenta la frecuencia de la fase de ahora; sin agua propuesta donde hay aviso', async () => {
+  const { vialList, vialUse, bestWater } = await import('../js/viales.js');
+  const { m, a } = await mk('2026-05-04');
+  const phases = [ph(1, 4, 2, null, 'mg', '1 vez por semana'), ph(5, 12, 4, null, 'mg', '1 vez por semana'), ph(13, null, 2, null, 'mg', '1 inyección cada 10 a 14 días')];
+  await m.addPlan(a.id, { mode: 'pendiente', start: new Date().toISOString().slice(0, 10), productId: 'reta30', phases });
+  const l = await vialList({ model: m, store: m.store, profileId: a.id }), g = l[0], x = g.rows.find((r) => r.amount === 2);
+  assert.equal(x.sc.kind, 'weekly'); assert.equal(vialUse(30, 2, 'mg', x.sc, 28).n, 4); assert.equal(vialUse(30, 2, 'mg', x.sc, 28).edge, true);
+  for (const k of ['5-amino-1mq', 'testagen']) { const h = l.find((y) => y.key === k); assert.equal(bestWater({ ...h, rows: [{ amount: 50, unit: 'mg' }] }, 50), null, k); }
+});
+test('vial compartido: cuánto dura entre dos, se anota en los dos planes y descuenta las tomas de ambos', async () => {
+  const { sharedUse, sharersOf, withShared, vialStatus, nowDose } = await import('../js/vial.js');
+  assert.deepEqual(sharedUse(15, [{ mg: 2, every: 7 }, { mg: 1, every: 7 }], 28), { per: 3, every: 7, n: 5, last: 28, left: 0 });
+  assert.deepEqual(sharedUse(30, [{ mg: 2, every: 7 }, { mg: 1, every: 7 }], 28), { per: 3, every: 7, n: 5, last: 28, left: 15 });
+  assert.equal(sharedUse(15, [{ mg: 2, every: 7 }, { mg: 1, every: 10 }], 28), null);
+  const { m, a } = await mk('2026-05-04'); const b = await m.createProfile({ name: 'Eva', sex: 'Mujer' });
+  const f = (x) => [ph(1, null, x, null, 'mg', 'Viernes a las 21:30')], p = await m.addPlan(a.id, { mode: 'continuo', start: '2026-05-01', productId: 'reta15', phases: f(2) }), q = await m.addPlan(b.id, { mode: 'continuo', start: '2026-05-01', productId: 'reta15', phases: f(1) });
+  const ctx = { model: m, store: m.store, profileId: a.id };
+  assert.deepEqual((await sharersOf(ctx, p, '2026-05-04')).map((x) => [x.name, x.plan.id]), [['Eva', q.id]]); assert.deepEqual(nowDose(p, '2026-05-04'), { mg: 2, every: 7, text: '2 mg' });
+  await m.saveVial(a.id, p.id, { mg: 15, ml: 1.5, days: 28, date: '2026-05-01', time: '20:00', shared: [{ profileId: b.id, planId: q.id }] });
+  for (const [pid, pl, x] of [[a.id, p, 2], [b.id, q, 1]]) await m.addAdministration(pid, { planId: pl.id, productId: 'reta15', date: '2026-05-01', time: '21:30', amount: x, unit: 'mg', status: 'realizado' });
+  const pp = (await m.list('plans', a.id))[0], ad = await m.list('administrations', a.id);
+  const s = vialStatus(pp, await withShared(ctx, [pp], ad), '2026-05-02'); assert.deepEqual([s.used, s.left, s.doses], [3, 12, 2]);
+  assert.equal(vialStatus({ ...pp, vial: { ...pp.vial, shared: [] } }, await withShared(ctx, [{ ...pp, vial: { ...pp.vial, shared: [] } }], ad), '2026-05-02').left, 13, 'sin compartir: solo las suyas');
 });
