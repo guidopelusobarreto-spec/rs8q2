@@ -5,10 +5,11 @@
 import { esc, dialog, field, inp, fmtDate, fmtNum, toast } from './ui.js';
 import { addDays, todayISO, diffDays, planEnd, phaseFor } from './model.js';
 import { belongsTo, amountText, scheduleFor } from './schedule.js';
+import { tomasLine } from './tomas.js';
 
 const r1 = (n, k = 10) => Math.round((n + Number.EPSILON) * k) / k;
 const DONE = ['realizado', 'retrasado'];
-const toMg = (amount, unit) => {
+export const toMg = (amount, unit) => {
   const n = Number(amount), u = String(unit || '').trim().toLowerCase();
   if (amount === '' || amount == null || !Number.isFinite(n)) return null;
   return u === 'mg' ? n : ['mcg', 'µg', 'ug'].includes(u) ? n / 1000 : null; // otras unidades no se convierten
@@ -75,9 +76,14 @@ export async function sharersOf(ctx, plan, today = todayISO()) {
   }
   return out;
 }
-// Cantidad y cada cuántos días toca ahora en un plan (la menor, si es un rango).
+// Fases del plan y, además, las cantidades puestas por la persona («Próximas cantidades»).
+export const planPhases = (plan) => {
+  const ph = plan?.phases || [];
+  return [...(plan?.doseSteps || []).filter((s) => s.amount != null && ph.length).map((s) => { const f = phaseFor(plan, s.from); return { ...(f && !f.none ? f : ph[0]), amount: s.amount, amountMax: null }; }), ...ph];
+};
+// Cantidad y cada cuántos días toca ahora en un plan (la menor, si es un rango). Si ya hay otra puesta para esta semana, esa.
 export function nowDose(plan, today = todayISO()) {
-  const cur = phaseFor(plan, today), f = cur && !cur.none ? cur : (plan.phases || [])[0];
+  const soon = (plan.doseSteps || []).find((s) => s.from > today && s.from <= addDays(today, 7)), cur = phaseFor(plan, soon ? soon.from : today), f = cur && !cur.none ? cur : (plan.phases || [])[0];
   if (!f) return null;
   const sc = scheduleFor(plan, f), every = sc.kind === 'weekly' && (sc.perWeek || 1) === 1 ? 7 : sc.kind === 'days' && sc.days.length === 1 && (sc.perDay || 1) === 1 ? 7 : sc.kind === 'everyN' && (sc.perDay || 1) === 1 ? sc.everyN : sc.kind === 'daily' && (sc.perDay || 1) === 1 ? 1 : null;
   const mg = toMg(f.amount ?? f.amountMax, f.unit);
@@ -104,14 +110,15 @@ export async function homeVials(ctx, plans, admins, today = todayISO()) {
   for (const pr of await m.profiles()) if (pr.id !== ctx.profileId) others.push({ id: pr.id, name: pr.name, plans: await m.list('plans', pr.id), admins: await m.list('administrations', pr.id) });
   const mine = ctx.profileId ? await m.list('plans', ctx.profileId) : plans;
   for (const p of plans) {
-    const k = key(p), shared = others.length > 0 && (st.share?.[k] ?? st.def ?? !!p.vial?.shared?.length);
+    const k = key(p), isVial = !!p.vial || /vial/i.test(all.find((x) => x.id === p.productId)?.form || '') || (!p.productId && all.some((x) => /vial/i.test(x.form || '') && subKey(x.substance) === k)), shared = others.length > 0 && isVial && (st.share?.[k] ?? st.def ?? !!p.vial?.shared?.length);
     const pool = [{ id: ctx.profileId, plans: mine, admins }, ...(shared ? others : [])].map((o) => ({ ...o, plans: o.plans.filter((x) => key(x) === k) }));
     const have = pool.flatMap((o) => o.plans.filter((x) => x.vial).map((x) => ({ profileId: o.id, planId: x.id, v: x.vial }))).sort((a, b) => at(b.v).localeCompare(at(a.v)) || Number(b.planId === p.id) - Number(a.planId === p.id));
     const cur = have[0]?.v || null, old = [...have.map((x) => x.v), ...pool.flatMap((o) => o.plans.flatMap((x) => x.pastVials || []))].filter((v) => cur && at(v) < at(cur)).sort((a, b) => at(b).localeCompare(at(a)))[0] || null;
     for (const o of pool) for (const a of o.admins) if (!(o.id === ctx.profileId && belongsTo(a, p)) && (o.plans.some((x) => belongsTo(a, x)) || sub.get(a.productId) === k)) extra.push({ ...a, sharedPlan: p.id });
     // Lo que hace falta para la próxima vez de todos los que lo comparten.
     const live = (x) => !x.closed && !(planEnd(x) && planEnd(x) < today), need = [p, ...(shared ? others.map((o) => o.plans.find((x) => key(x) === k && live(x))).filter(Boolean) : [])].map((x) => nowDose(x, today)).filter(Boolean);
-    out.set(p.id, { ...p, vial: cur, _shared: shared, _prev: old, _owners: cur ? have.filter((x) => at(x.v) === at(cur) && Number(x.v.mg) === Number(cur.mg)) : [],
+    const people = [...(live(p) ? [{ profileId: ctx.profileId, name: 'tú', plan: p, admins }] : []), ...(shared ? others.map((o) => ({ profileId: o.id, name: o.name, plan: o.plans.filter((x) => key(x) === k && live(x)).sort((a, b) => a.start.localeCompare(b.start))[0], admins: o.admins })).filter((o) => o.plan) : [])];
+    out.set(p.id, { ...p, vial: cur, _shared: shared, _people: people, _prev: old, _owners: cur ? have.filter((x) => at(x.v) === at(cur) && Number(x.v.mg) === Number(cur.mg)) : [],
       _doses: need, _need: need.length > 1 ? r1(need.reduce((t, d) => t + d.mg, 0), 1000) : null,
       _sealed: st.set ? all.filter((x) => sub.get(x.id) === k && st.n?.[x.id] > 0 && Number(x.unitContent) > 0).map((x) => ({ id: x.id, mg: Number(x.unitContent), n: st.n[x.id] })).sort((a, b) => a.mg - b.mg) : null });
   }
@@ -152,7 +159,7 @@ export function vialBox(plan, phase, admins, today = todayISO()) {
       : plan._need && s.left < plan._need - 1e-9 ? `<span class="chip warn">No llega para la próxima vez de todos (${n2(plan._need)}\u00a0mg)</span> ${btn('Preparar otro')}` : '';
   return `${line ? `<p class="freq vial">${line} <span class="small">(jeringa U-100)</span></p>` : ''}${note ? `<p><span class="chip warn">Ojo</span> ${note}</p>` : ''}
     <p class="freq">Vial del ${esc(fmtDate(v.date).slice(0, 5))}${plan._shared ? ', compartido' : ''}: ${leftLine(v, s)}${s.expired ? '' : ` · caduca el ${esc(fmtDate(s.expires))}`}</p>
-    ${earlyAsk(plan, s)}${sealed ? `<p class="freq small">${sealed}</p>` : ''}${warn ? `<p>${warn}</p>` : ''}`;
+    ${tomasLine(plan, s, today)}${earlyAsk(plan, s)}${sealed ? `<p class="freq small">${sealed}</p>` : ''}${warn ? `<p>${warn}</p>` : ''}`;
 }
 // «quedan 12 de los 15 mg (1,2 ml)», o «entero, 15 mg (1,5 ml)» si aún no se ha descontado nada.
 export const leftLine = (v, s) => (s.used > 0 ? `quedan unos <strong>${n2(s.left)} de los ${n2(v.mg)}\u00a0mg</strong> (${n2(r1(s.left / s.conc, 100))}\u00a0ml)` : `<strong>entero, ${n2(v.mg)}\u00a0mg</strong> (${n2(v.ml)}\u00a0ml), sin tomas registradas`);
@@ -172,7 +179,7 @@ export async function answerEarly(ctx, raw, yes) {
 
 // Tarjeta del plan.
 export function vialCard(plan, admins, today = todayISO(), vkey = '') {
-  const v = plan.vial, s = v && vialStatus(plan, admins, today), rows = v ? phaseDoses(v, plan.phases || []) : [];
+  const v = plan.vial, s = v && vialStatus(plan, admins, today), rows = v ? phaseDoses(v, planPhases(plan)) : [];
   return `<div class="card" id="vial"><h2 style="margin-top:0">Preparación del vial</h2>
     ${v ? `<dl class="kv"><dt>Vial</dt><dd>${n2(v.mg)} mg + ${n2(v.ml)} ml de agua = <strong>${n2(s.conc)} mg/ml</strong></dd>
         <dt>Preparado</dt><dd>${esc(fmtDate(v.date))}${v.time ? ` a las ${esc(v.time)}` : ''}</dd>
@@ -181,7 +188,7 @@ export function vialCard(plan, admins, today = todayISO(), vkey = '') {
         <dt>Contenido</dt><dd>${leftLine(v, s)}${s.used > 0 ? ` · ${s.doses} ${s.doses === 1 ? 'toma registrada' : 'tomas registradas'} de este vial${plan._shared ? ', entre todos' : ''}` : ''}</dd>
         ${plan._sealed ? `<dt>Cerrados</dt><dd>${plan._sealed.length ? plan._sealed.map((x) => `${x.n} de ${fmtNum(x.mg)} mg`).join(' y ') : 'ninguno'}</dd>` : ''}</dl>
       ${rows.length ? `<div class="table-wrap"><table class="vial-table"><thead><tr><th>Cantidad</th><th>Jeringa U-100</th><th>Volumen</th></tr></thead><tbody>${rows.map((x) => `<tr><th scope="row">${esc(amountText({ amount: x.amount, amountMax: null, unit: x.unit }))}</th><td><strong>${uiText(x.vol)}</strong></td><td>${n2(x.vol.ml)} ml</td></tr>`).join('')}</tbody></table></div>` : ''}
-      ${earlyAsk(plan, s)}<p class="small muted">Cálculo con los datos que escribiste. «UI» son las marcas de una jeringa de insulina U-100 (100 marcas = 1 ml).</p>`
+      ${tomasLine(plan, s, today)}${earlyAsk(plan, s)}<p class="small muted">Cálculo con los datos que escribiste. «UI» son las marcas de una jeringa de insulina U-100 (100 marcas = 1 ml).</p>`
     : `<p class="muted">${plan.prep ? `Sin preparar. Tu protocolo: ${n2(plan.prep.mg)} mg con ${n2(plan.prep.ml)} ml de agua bacteriostática, ${plan.prep.days} días en nevera.` : 'Sin datos. Anota los mg del vial y los ml de agua y la app calcula las marcas de la jeringa.'}</p>`}
     ${plan.closed ? '' : `<div class="row noprint"><button class="${v ? 'sec' : 'ok'}" data-vial="${plan.id}">${v ? 'Preparar otro vial' : 'Anotar vial preparado'}</button>${v ? '<button class="ghost" id="vialFix">Corregir este vial</button>' : ''}<a class="btn sec" href="#/viales/${encodeURIComponent(vkey)}">Cómo se prepara</a></div>`}
     ${plan.pastVials?.length ? `<details><summary>Viales anteriores (${plan.pastVials.length})</summary><ul class="small">${plan.pastVials.map((x) => `<li>${esc(fmtDate(x.date))}: ${n2(x.mg)} mg + ${n2(x.ml)} ml</li>`).join('')}</ul></details>` : ''}</div>`;
@@ -192,7 +199,7 @@ export async function vialDialog(ctx, raw, { fix = false, preset = null } = {}) 
   const m = ctx.model, product = await m.product(raw.productId), key = subKey(product?.substance || raw.substance), st = await stockOf(ctx);
   const plan = (await homeVials(ctx, [raw], await m.list('administrations', ctx.profileId))).plan(raw), cur = fix ? plan.vial : null, prev = fix ? plan._prev : plan.vial;
   const people = (await m.profiles()).filter((p) => p.id !== ctx.profileId), others = await sharersOf(ctx, raw), hold = holdFor(raw.productId);
-  const doses = [...amountsOf(raw.phases || []), ...others.flatMap((o) => amountsOf(o.plan.phases || []))], now1 = amountsOf([phaseFor(raw, todayISO())].filter((f) => f && !f.none))[0] || doses[0];
+  const doses = [...amountsOf(planPhases(raw)), ...others.flatMap((o) => amountsOf(planPhases(o.plan)))], now1 = amountsOf([phaseFor(raw, todayISO())].filter((f) => f && !f.none))[0] || doses[0];
   // «No caben 3 ml» se recuerda por presentación (los viales de una misma caja son iguales).
   const same = (await m.products()).filter((p) => /vial/i.test(p.form || '') && subKey(p.substance) === key), idOf = (mg) => same.find((p) => Number(p.unitContent) === Number(mg))?.id || '';
   const best = (mg) => (hold ? null : chooseWater(Number(mg), doses, vialConc(prev), st.max?.[idOf(mg)])), fit = (mg) => (hold ? null : fitOptions(Number(mg), doses, vialConc(prev)));
@@ -213,7 +220,7 @@ export async function vialDialog(ctx, raw, { fix = false, preset = null } = {}) 
     onOpen: (dl) => {
       let lastMg = String(base.mg ?? '');
       const calc = () => {
-        const g = (n) => dl.querySelector(`[name=${n}]`).value, v = { mg: g('mg'), ml: g('ml'), date: g('date'), days: g('days') }, c = vialConc(v), rows = c ? phaseDoses(v, raw.phases || []) : [], note = c ? scaleNote(v, prev, now1) : '';
+        const g = (n) => dl.querySelector(`[name=${n}]`).value, v = { mg: g('mg'), ml: g('ml'), date: g('date'), days: g('days') }, c = vialConc(v), rows = c ? phaseDoses(v, planPhases(raw)) : [], note = c ? scaleNote(v, prev, now1) : '';
         dl.querySelector('#vialCalc').innerHTML = !c ? '<p>Escribe los mg y los ml para ver el cálculo.</p>'
           : `<p><strong>${n2(c)} mg/ml</strong>${ruleText(c) ? ` · ${ruleText(c)}` : ''}${rows.length ? `<br>${rows.map((x) => `${esc(amountText({ amount: x.amount, amountMax: null, unit: x.unit }))} = <strong>${uiText(x.vol)}</strong> (${n2(x.vol.ml)} ml)`).join('<br>')}` : ''}${v.date ? `<br>Caduca el ${esc(fmtDate(vialExpiry(v)))}` : ''}</p>
             ${note ? `<p><span class="chip warn">Ojo</span> ${note}</p>` : ''}

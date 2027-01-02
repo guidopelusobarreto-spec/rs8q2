@@ -1,8 +1,9 @@
 // Pantalla Hoy, cronograma de protocolos, fichas maquetadas, texto original como documento y menú «Más».
 import { esc, $, $$, toast, dialog, fmtDate, field, inp } from './ui.js';
-import { todayISO, planEnd, planBaseEnd, diffDays, addDays, planWeek, pausedOn, pausesOf, notesFor, restWindow, restText } from './model.js';
+import { todayISO, planEnd, planBaseEnd, diffDays, addDays, planWeek, pausedOn, pausesOf, notesFor, restWindow, restText, stepFor, dateOfActiveDay } from './model.js';
 import { pauseText, pauseDialog, resumeDialog } from './pausas.js';
 import { feelChip, feelDialog, guideBox, startDialog, guideContext, guideHTML, switchDialog, pendingDoses, reviewDialog, quickDialog, calendarDialog, calendarAuto, calendarUntil, calendarPending, openInFossify, syncCalendar, finishDialog } from './ajustes.js';
+import { ownLine, amountsDialog, gaps, gapsHTML, answerGap } from './tomas.js';
 import { vialBox, vialDialog, answerEarly, doseVolume, uiText, homeVials, subKey } from './vial.js';
 import { MOMENTS, scheduleText, amountText, adherence, totalWeeks, substanceWeek, substanceWeekText, realAmount, doneWhen, demandWarnings } from './schedule.js';
 import { fmtDoc, fichaHTML, splitFichas, cleanInline } from './text.js';
@@ -41,7 +42,9 @@ function runsOf(plans, labels) {
     if (!map.has(key)) map.set(key, { name, start: p.start, plans: [] });
     map.get(key).plans.push(p);
   }
-  return [...map.values()].map((r) => {
+  // Si la sustancia que da nombre al protocolo ya está cerrada (p. ej. empezaste otro ciclo), lo que sigue abierto se llama por lo que es.
+  const main = (p, name) => subKey(labels.get(p.id)) === subKey(name), srcOf = (p) => (p.source || '').match(/^Biblioteca: (.+?)(?: · |$)/)?.[1];
+  return [...map.values()].map((r) => (!r.plans.some((p) => main(p, r.name)) && plans.some((p) => p.closed && srcOf(p) === r.name && main(p, r.name)) ? { ...r, name: r.plans.map((p) => labels.get(p.id)).join(', '), rest: true } : r)).map((r) => {
     const ends = r.plans.map(planEnd);
     const end = ends.includes(null) ? null : ends.sort().pop();
     const total = Math.max(0, ...r.plans.map(totalWeeks).filter(Boolean)) || null;
@@ -93,7 +96,7 @@ export async function hoy(view, r, ctx) {
   // Ciclos en descanso: cuenta el descanso y avisa de la vuelta.
   const resting = plans.filter((p) => !p.closed).map((p) => ({ p, rw: restWindow(p, t) })).filter((x) => x.rw && date >= x.rw.from && (date <= x.rw.to || !x.p.repeat));
   // Tomas previstas sin registrar (últimos 90 días), solo en Hoy.
-  const pend = !embed && date === t ? await pendingDoses(ctx, plans) : [];
+  const pend = !embed && date === t ? await pendingDoses(ctx, plans) : [], gs = !embed && date >= addDays(t, -7) ? await gaps(ctx) : [];
   // Avisos de Fossify a punto de acabarse (si los actualizas automáticamente).
   const icsUntil = !embed && date === t && (await calendarAuto(ctx)) ? await calendarUntil(ctx) : '';
   const icsPend = !embed && date === t ? await calendarPending(ctx) : null;
@@ -106,11 +109,11 @@ export async function hoy(view, r, ctx) {
   const runsHTML = active.length ? `<div class="runs">${active.map((x) => {
     const w = runWeek(x, date), stop = x.plans.every((p) => pausedOn(p, date));
     return `<a class="run" href="#/protocolos" style="text-decoration:none;color:inherit"><strong>${esc(x.name)}</strong><br>
-      <span class="small">${w ? `Semana ${w}${x.total ? ` de ${x.total}` : ''}${stop ? ' · en pausa' : ''}` : `Empieza el ${fmtDate(x.start)}`}</span>
+      <span class="small">${w ? `Semana ${w}${x.total ? ` de ${x.total}` : ''}${x.rest ? ` · desde el ${fmtDate(x.start)}` : ''}${stop ? ' · en pausa' : ''}` : `Empieza el ${fmtDate(x.start)}`}</span>
       ${w && x.total ? `<div class="bar"><i style="width:${Math.min(100, Math.round((w / x.total) * 100))}%"></i></div>` : ''}</a>`;
   }).join('')}</div>` : '';
   const wk = (p) => `<p class="freq wk">${esc(substanceWeekText(substanceWeek(p, date)))}</p>`;
-  const freqLine = (ph, sc) => `<p class="freq">${esc(ph.frequency || '—')}${ph.note ? ` · ${esc(ph.note)}` : ''}${sc.overridden || sc.notes.length ? `<br>Se entiende: ${esc(scheduleText(sc))}` : ''}</p>`;
+  const freqLine = (ph, sc) => `${ownLine(ph)}<p class="freq">${esc(ph.frequency || '—')}${ph.note ? ` · ${esc(ph.note)}` : ''}${sc.overridden || sc.notes.length ? `<br>Se entiende: ${esc(scheduleText(sc))}` : ''}</p>`;
   const card = (s) => {
     const label = L(s.plan), cls = s.status === 'done' ? 'done' : s.status === 'omitted' ? 'omitted' : '';
     const when = s.time || (s.moment ? MOMENTS[s.moment].label : '');
@@ -165,7 +168,7 @@ export async function hoy(view, r, ctx) {
         : `<p class="freq">Descanso terminado el ${esc(fmtDate(rw.to))}.</p>${ask(p, date)}`}
       <p class="freq">El ciclo terminó el ${esc(fmtDate(planEnd(p)))}. <button class="link" data-fin="${p.id}">¿Fue otro día? Corregir</button></p>
       <p class="freq"><button class="link" data-ics>Poner el inicio, el fin y la vuelta en Fossify</button></p></div>`).join('');
-  const pendHTML = pend.length ? `<div class="alert aviso pend-banner"><strong>Tienes ${pend.length} ${pend.length === 1 ? 'toma prevista' : 'tomas previstas'} sin registrar</strong> desde el ${esc(fmtDate(pend[0].date))}. <button class="sec slim" id="pendBtn">Revisar</button></div>` : '';
+  const pendHTML = gapsHTML(gs) + (pend.length ? `<div class="alert aviso pend-banner"><strong>Tienes ${pend.length} ${pend.length === 1 ? 'toma prevista' : 'tomas previstas'} sin registrar</strong> desde el ${esc(fmtDate(pend[0].date))}. <button class="sec slim" id="pendBtn">Revisar</button></div>` : '');
   const nothing = !ag.slots.length && !ag.weekly.length && !ag.demand.length && !ag.interval.length && !ag.unknown.length && !paused.length && !resting.length;
   view.innerHTML = (embed ? '' : head + pendHTML + icsHTML + runsHTML) + (pausedHTML ? `<h2 class="grp">En pausa</h2>${pausedHTML}` : '') + (restHTML ? `<h2 class="grp">En descanso</h2>${restHTML}` : '') + (nothing ? `<div class="card empty"><p>Nada previsto ${date === t ? 'hoy' : 'este día'}.</p><p><a href="#/biblioteca">Aplicar un protocolo</a></p></div>` : '')
     + groups.map(([l, a]) => `<h2 class="grp">${esc(l)}</h2>${a.map(card).join('')}`).join('')
@@ -174,13 +177,15 @@ export async function hoy(view, r, ctx) {
   const again = () => hoy(view, r, ctx);
   const slot = (k) => ag.slots.find((s) => s.key === k);
   view.onclick = async (e) => {
-    const b = e.target.closest('button[data-do], button[data-undo], button[data-feel], button[data-quick], button[data-next], button[data-stop], button[data-vial], button[data-early], button[data-mate], button[data-fin], button[data-ics], #pendBtn, #icsMore, #icsOpen');
+    const b = e.target.closest('button[data-do], button[data-undo], button[data-feel], button[data-quick], button[data-next], button[data-stop], button[data-vial], button[data-early], button[data-amounts], button[data-gap], button[data-gapno], button[data-mate], button[data-fin], button[data-ics], #pendBtn, #icsMore, #icsOpen');
     if (!b) return;
     b.disabled = true;
     try {
       if (b.id === 'icsMore') { const res = await syncCalendar(ctx, { force: true }); if (res?.name) await openInFossify(ctx); return again(); }
       if (b.id === 'icsOpen') { await openInFossify(ctx); return again(); }
       if (b.id === 'pendBtn') { await reviewDialog(ctx, pend, L); return again(); }
+      if (b.dataset.amounts) { await amountsDialog(ctx, plans.find((p) => p.id === b.dataset.amounts)); return again(); }
+      if (b.dataset.gap || b.dataset.gapno) { await answerGap(ctx, gs.find((x) => x.key === (b.dataset.gap || b.dataset.gapno)), !!b.dataset.gap); return again(); }
       if (b.dataset.early) { await answerEarly(ctx, plans.find((p) => p.id === b.dataset.p), b.dataset.early === 'si'); return again(); }
       if (b.dataset.vial) { await vialDialog(ctx, plans.find((p) => p.id === b.dataset.vial)); return again(); }
       if (b.dataset.mate) {
@@ -307,7 +312,8 @@ export async function protocolos(view, r, ctx) {
       const cells = Array.from({ length: weeks }, (_, i) => {
         const w = i + 1, f = (p.phases || []).find((z) => w >= z.fromWeek && w <= (z.toWeek ?? weeks));
         const base = planBaseEnd(p), inPlan = !base || (w - 1) * 7 <= diffDays(p.start, base);
-        return `<td class="${f && inPlan ? 'on' : ''} ${w === now ? 'now' : ''}" style="--h:${h}">${f && inPlan ? esc(amountText(f)) : ''}</td>`;
+        const st = f && stepFor(p, dateOfActiveDay(p, w * 7 - 1));
+        return `<td class="${f && inPlan ? 'on' : ''} ${w === now ? 'now' : ''}" style="--h:${h}">${f && inPlan ? esc(amountText(st?.amount != null ? { ...f, amount: st.amount, amountMax: null } : f)) : ''}</td>`;
       }).join('');
       return `<tr><th class="sub" scope="row"><a href="#/plan/${p.id}" style="color:inherit"><span class="sw" style="--h:${h}"></span> ${esc(lab)}</a></th>${cells}<td>${adh.pct == null ? '—' : adh.pct + ' %'}</td></tr>`;
     }).join('');

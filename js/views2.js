@@ -3,6 +3,7 @@ import { esc, $, $$, opt, field, inp, toast, dialog, fmtDate, fmtNum, readForm, 
 import { parseImportText, importPlans, parsePhaseLine, phaseText, PLAN_MODES, PCT_STATUS, PCT_UNDEFINED, REVIEW_DAYS, ADMIN_STATUS, FEEL, restWindow, restText, activeDay, dateOfActiveDay, planEnd, planBaseEnd, pausesOf, hasOpenPause, runSiblings, addDays, diffDays, todayISO, weightChange, toISODate } from './model.js';
 import { pauseText, pauseDialog, resumeDialog, removePauseDialog, editPauseDialog } from './pausas.js';
 import { notesList, noteDialog, feelTable, adjustDialog, startDialog, backfillDialog, guideContext, guideHTML, switchDialog, calendarDialog, finishDialog } from './ajustes.js';
+import { amountsDialog } from './tomas.js';
 import { vialCard, vialDialog, answerEarly, subKey, homeVials } from './vial.js';
 import { COLLECTIONS } from './store.js';
 import { WHO_ACTIVITY, EMERGENCY } from './safety.js';
@@ -150,6 +151,7 @@ export async function planDetalle(view, r, ctx) {
       <dt>Inicio</dt><dd>${fmtDate(p.start)}</dd><dt>Fin</dt><dd>${end ? fmtDate(end) + (p.end ? '' : ' (calculado por duración)') : 'Sin fecha final registrada'}${shift ? `<br><span class="small">Incluye ${shift} ${shift === 1 ? 'día' : 'días'} de pausa (sin pausas: ${fmtDate(base)})${hasOpenPause(p) ? '. Provisional: supone que reanudas mañana' : ''}.</span>` : ''}</dd>
       <dt>Descanso después</dt><dd>${p.rest ? `${esc(restText(p.rest))}${(() => { const rw = restWindow(p, t); return rw ? ` (del ${fmtDate(rw.from)} al ${fmtDate(rw.to)})` : ''; })()} · ${p.repeat ? 'el ciclo siguiente empieza solo' : 'al terminar te pregunta si sigues'}` : '—'}</dd>
       <dt>Fases del protocolo</dt><dd>${p.phases?.length ? p.phases.map((f) => esc(phaseText(f))).join('<br>') : '—'}</dd>
+      ${p.doseSteps?.length ? `<dt>Cantidades puestas por ti</dt><dd>${p.doseSteps.map((s) => `Desde el ${fmtDate(s.from)}: ${s.amount == null ? 'las del protocolo' : `${esc(String(s.amount).replace('.', ','))} ${esc(p.phases?.[0]?.unit || '')}`}`).join('<br>')}</dd>` : ''}
       ${p.nextPlanId ? `<dt>Ciclo siguiente</dt><dd><a href="#/plan/${esc(p.nextPlanId)}">Abrir el ciclo siguiente</a></dd>` : ''}
       ${p.notes ? `<dt>Observaciones</dt><dd>${esc(p.notes).replace(/\n/g, '<br>')}</dd>` : ''}</dl>
       ${p.trackFrom ? `<p class="small">El cumplimiento cuenta desde el ${fmtDate(p.trackFrom)}.</p>` : ''}</div>
@@ -245,6 +247,7 @@ export async function planDetalle(view, r, ctx) {
   const doneOf = () => admins.filter((a) => ['realizado', 'retrasado'].includes(a.status) && belongsTo(a, p)).sort((x, y) => (x.date + (x.time || '')).localeCompare(y.date + (y.time || '')));
   $('#finishBtn')?.addEventListener('click', async () => { if (await finishDialog(ctx, p, labelOf(p))) again(); });
   $$('[data-vial]').forEach((b) => b.addEventListener('click', async () => { if (await vialDialog(ctx, p)) again(); }));
+  $$('[data-amounts]').forEach((b) => b.addEventListener('click', async () => { if (await amountsDialog(ctx, p)) again(); }));
   $$('[data-early]').forEach((b) => b.addEventListener('click', async () => { b.disabled = true; await answerEarly(ctx, p, b.dataset.early === 'si'); again(); }));
   $('#vialFix')?.addEventListener('click', async () => { if (await vialDialog(ctx, p, { fix: true })) again(); });
   // Cantidades registradas que no eran las reales (p. ej. «Hecho» guardó la del plan y te pusiste otra).
@@ -277,7 +280,7 @@ export async function planDetalle(view, r, ctx) {
       ${field('Último día que lo tomaste', inp('last', done, 'type="date"'))}
       ${field('Vuelves a empezar el', inp('start', '', 'type="date" required'))}
       <div class="row"><button class="ok">Empezar de nuevo</button><button type="button" class="ghost" data-close>Cancelar</button></div></form>`, {
-      onSubmit: async (d) => { np = await m.restartCycle(ctx.profileId, p.id, d.start, d.last || ''); return true; },
+      onSubmit: async (d) => { np = d.start <= t ? await m.startAgain(ctx.profileId, p.id, d.start, d.last || '') : await m.restartCycle(ctx.profileId, p.id, d.start, d.last || ''); return true; },
     });
     if (ok && np) { toast(`Ciclo ${np.cycleNo} desde el ${fmtDate(np.start)}`); location.hash = `#/plan/${np.id}`; }
   });

@@ -153,13 +153,17 @@ export function phaseText(f) {
   const a = f.amount == null ? '—' : f.amountMax != null ? `${f.amount}–${f.amountMax}` : `${f.amount}`;
   return `Semanas ${w}: ${a} ${f.unit || ''} · ${f.frequency || '—'}${f.note ? ' · ' + f.note : ''}`;
 }
+// Cantidad puesta por la persona desde una fecha («Próximas cantidades»): manda sobre la de la fase hasta que la cambie. null = la del protocolo.
+export const stepFor = (plan, date) => (plan?.doseSteps || []).filter((s) => s.from <= date).pop() || null;
 export function phaseFor(plan, date) {
   if (!plan?.phases?.length || !plan.start || date < plan.start) return null;
   const week = planWeek(plan, date);
   const pz = pausedOn(plan, date);
   if (pz) return { none: true, paused: true, pause: pz, week };
   const f = plan.phases.find((x) => week >= x.fromWeek && week <= (x.toWeek ?? Infinity));
-  return f ? { ...f, week } : { none: true, week };
+  if (!f) return { none: true, week };
+  const st = stepFor(plan, date);
+  return st?.amount != null ? { ...f, amount: st.amount, amountMax: null, proto: { amount: f.amount, amountMax: f.amountMax, unit: f.unit }, since: st.from, week } : { ...f, week };
 }
 
 // Comparación con el plan: solo si hay cantidad numérica válida y la unidad es idéntica. Sin conversiones.
@@ -547,6 +551,28 @@ export class Model {
     await this.updatePlan(profileId, p.id, { ...(lastDay ? { end: lastDay, lastDay } : {}), notes: [p.notes, note].filter(Boolean).join('\n') });
     if (lastDay) await this._endReminders(profileId, p, lastDay, np);
     return np;
+  }
+  // Próximas cantidades: desde ese día vale esta (o, con null, la del protocolo). Sustituye a lo que hubiera desde entonces.
+  async setDoseStep(profileId, planId, from, amount) {
+    const p = await this._plan(profileId, planId), a = num(amount);
+    must(isDate(from) && from >= p.start, 'El día tiene que ser posterior al inicio del plan');
+    must(a == null || (!Number.isNaN(a) && a > 0), 'Cantidad no válida');
+    const before = (p.doseSteps || []).filter((s) => s.from < from);
+    return this.updatePlan(profileId, planId, { doseSteps: a == null && !before.length ? [] : [...before, { from, amount: a }] });
+  }
+  // Volver tras dejarlo, con tomas ya registradas de la vuelta: esas tomas y el vial nuevo pasan al ciclo que empieza.
+  // Si el plan no tenía tomas anteriores (el ciclo viejo ya estaba aparte), basta con mover su inicio.
+  async startAgain(profileId, planId, start, lastDay = '') {
+    const p = await this._plan(profileId, planId), day = (a) => a.forDate || a.date;
+    must(isDate(start) && start <= this.today(), 'El día de la vuelta no puede ser futuro');
+    const mine = (await this.list('administrations', profileId)).filter((a) => a.planId === p.id), old = mine.filter((a) => day(a) < start && ['realizado', 'retrasado'].includes(a.status));
+    if (!old.length) { const [x] = await this.setStart(profileId, [p.id], start); return x; }
+    const np = await this.restartCycle(profileId, planId, start, lastDay || old.map(day).sort().pop());
+    for (const a of mine) if (day(a) >= start) await this._update('administrations', a.id, { planId: np.id }, profileId);
+    const steps = (p.doseSteps || []).filter((s) => s.from >= start), vial = p.vial?.date >= start ? p.vial : null;
+    if (steps.length || vial) await this.updatePlan(profileId, np.id, { ...(steps.length ? { doseSteps: steps } : {}), ...(vial ? { vial } : {}) });
+    if (vial) await this.updatePlan(profileId, p.id, { vial: null });
+    return this.store.get('plans', np.id);
   }
   // Recordatorios de un plan que se cierra en «lastDay» (los ligados al plan o, sin plan, a su presentación): terminan ese día.
   // Si hay ciclo siguiente, se copian desde su inicio, ligados a él.

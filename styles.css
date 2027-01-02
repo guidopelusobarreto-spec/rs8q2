@@ -270,3 +270,4 @@ select.who { min-width: 0; } #vialBtn { flex: none; }
 .stockrow .step { display: flex; align-items: center; gap: .3rem; flex: none; } .stockrow input { width: 3.6rem; text-align: center; padding: .4rem .2rem; margin: 0; } .stockrow .step button { min-width: 2.6rem; }
 .reco .fit { gap: .5rem; margin: .2rem 0 .5rem; }
 .stocktop { flex-wrap: wrap; } .stocktop p { flex: 1 1 11rem; }
+.tomas li { padding: .3rem 0; } .gap ul { margin: .2rem 0 .5rem; }

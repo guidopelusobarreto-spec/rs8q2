@@ -6,7 +6,8 @@ import { esc, $$, fmtNum, fmtDate } from './ui.js';
 import { todayISO, planEnd, phaseFor } from './model.js';
 import { scheduleFor, parseFrequency, amountText } from './schedule.js';
 import { cleanInline } from './text.js';
-import { doseVolume, vialStatus, vialDialog, vialDays, rankWater, chooseWater, fitOptions, ruleText, vialConc, waterFor, holdFor, subKey, sharersOf, nowDose, sharedUse, homeVials, bestSealed, leftLine, earlyAsk, answerEarly } from './vial.js';
+import { doseVolume, vialStatus, vialDialog, vialDays, rankWater, chooseWater, fitOptions, ruleText, vialConc, waterFor, holdFor, subKey, sharersOf, nowDose, sharedUse, homeVials, bestSealed, leftLine, earlyAsk, answerEarly, planPhases } from './vial.js';
+import { tomasLeft, tomasShort, tomasList, amountsDialog, gaps, gapsHTML, answerGap } from './tomas.js';
 import { getStock, putStock, sealedOf, sealedText } from './stock.js';
 
 export { subKey };
@@ -67,7 +68,7 @@ export async function vialList(ctx) {
     // Cantidades: las de tu plan; si no hay, las de tu protocolo (los modelos de esa sustancia sola, y si no, los combinados).
     // La fase de ahora va primero: si una cantidad se repite en otra fase con otra frecuencia, cuenta la de ahora.
     const cur = open && phaseFor(open, t);
-    let phases = open ? [...(open.phases || [])].sort((a, b) => Number(b.fromWeek === cur?.fromWeek) - Number(a.fromWeek === cur?.fromWeek)) : [], from = open ? 'plan' : '';
+    let phases = open ? planPhases(open).sort((a, b) => Number(b.fromWeek === cur?.fromWeek) - Number(a.fromWeek === cur?.fromWeek)) : [], from = open ? 'plan' : '';
     if (!phases.length) {
       const its = tpls.flatMap((x) => x.items.filter((it) => subKey(it.substance) === g.key && it.phases.length).map((it) => ({ one: x.items.length === 1, phases: it.phases })));
       phases = (its.some((x) => x.one) ? its.filter((x) => x.one) : its).flatMap((x) => x.phases); from = phases.length ? 'protocolo' : '';
@@ -88,7 +89,7 @@ export async function vialList(ctx) {
 const amt = (x) => esc(amountText({ amount: x.amount, amountMax: null, unit: x.unit }));
 const ml1 = (n) => `${fmtNum(n, 2)}\u00a0ml`;
 // Cantidades que tienen que caer en raya: las de la persona y las de quien pueda compartir el vial.
-const allDoses = (g) => [...g.rows, ...g.others.flatMap((o) => (o.plan.phases || []).flatMap((f) => [f.amount, f.amountMax].filter((x) => x != null && x !== '').map((x) => ({ amount: Number(x), unit: f.unit }))))];
+const allDoses = (g) => [...g.rows, ...g.others.flatMap((o) => planPhases(o.plan).flatMap((f) => [f.amount, f.amountMax].filter((x) => x != null && x !== '').map((x) => ({ amount: Number(x), unit: f.unit }))))];
 const maxOf = (g) => g.max?.[g.sel.id];
 export const bestWater = (g, mg) => (g.topical || holdFor(g.sel.id) ? null : chooseWater(mg, allDoses(g), vialConc(g.eff?.vial), maxOf(g)));
 const uiOf = (mg, ml, d) => doseVolume({ mg, ml }, d.amount, d.unit)?.ui;
@@ -181,11 +182,12 @@ const steps = (g) => `<details class="steps"><summary>Pasos para prepararlo</sum
 export async function viales(view, r, ctx) {
   const list = await vialList(ctx), st = await getStock(ctx), all = await ctx.model.products();
   const want = r.arg || '';
+  const left = new Map(list.filter((g) => g.vs && !g.vs.expired).map((g) => [g.key, tomasLeft(g.eff, g.vs)])), short = (g) => tomasShort(left.get(g.key)), gs = await gaps(ctx);
   const state = (g) => `${!g.plan ? '' : !g.vs ? '<span class="chip">Sin vial anotado</span>' : g.vs.expired ? '<span class="chip bad">Vial caducado</span>' : `<span class="chip ok">Preparado · hasta el ${esc(fmtDate(g.vs.expires).slice(0, 5))}</span>`}
-      ${(g.vs && !g.vs.expired) || g.sealed?.length ? `<span class="small stockline">${[g.vs && !g.vs.expired ? `Abierto${g.eff._shared ? ', compartido' : ''}: ${leftLine(g.eff.vial, g.vs)}${g.vs.before.length ? '. <strong>Hay tomas de ese día sin descontar: tócalo</strong>' : ''}` : '', g.sealed?.length ? `Cerrados: ${sealedText(g.sealed)}` : g.sealed && g.vs ? 'No quedan cerrados' : ''].filter(Boolean).join('<br>')}</span>` : ''}`;
+      ${(g.vs && !g.vs.expired) || g.sealed?.length ? `<span class="small stockline">${[g.vs && !g.vs.expired ? `Abierto${g.eff._shared ? ', compartido' : ''}: ${leftLine(g.eff.vial, g.vs)}${short(g) ? `<br>${/^no llega/.test(short(g)) ? `<strong>${short(g).replace(/^n/, 'N')}</strong>` : `Llega para <strong>${short(g)}</strong>`}` : ''}${g.vs.before.length ? '. <strong>Hay tomas de ese día sin descontar: tócalo</strong>' : ''}` : '', g.sealed?.length ? `Cerrados: ${sealedText(g.sealed)}` : g.sealed && g.vs ? 'No quedan cerrados' : ''].filter(Boolean).join('<br>')}</span>` : ''}`;
   const closed = Object.values(st.n || {}).reduce((a, b) => a + (Number(b) || 0), 0);
   const card = (g) => `<details class="card vialc" data-g="${esc(g.key)}"${want === g.key ? ' open' : ''}><summary><strong>${esc(g.name)}</strong> <span class="small">${g.vials.filter((p) => p.status !== 'mercado' || p.id === g.sel.id).map((p) => fmtNum(p.unitContent)).join(' y ')} mg</span> ${state(g)}</summary>
-      ${g.vs ? earlyAsk(g.eff, g.vs) : ''}${g.vials.length > 1 ? `<p class="small" style="margin-bottom:.2rem">¿Cuál es tu vial? Las UI cambian con los mg.</p><div class="row pick">${g.vials.map((p) => `<button type="button" class="slim ${p.id === g.sel.id ? '' : 'sec'}" data-mg="${p.unitContent}" data-pid="${esc(p.id)}">${fmtNum(p.unitContent)} mg</button>`).join('')}</div>` : ''}
+      ${g.vs ? earlyAsk(g.eff, g.vs) : ''}${left.get(g.key)?.rounds ? `<h3>Tomas que quedan en este vial</h3>${tomasList(left.get(g.key), g.eff.vial)}<p><button type="button" class="sec slim" data-amounts>Cambiar las próximas cantidades</button></p>` : ''}${g.vials.length > 1 ? `<p class="small" style="margin-bottom:.2rem">¿Cuál es tu vial? Las UI cambian con los mg.</p><div class="row pick">${g.vials.map((p) => `<button type="button" class="slim ${p.id === g.sel.id ? '' : 'sec'}" data-mg="${p.unitContent}" data-pid="${esc(p.id)}">${fmtNum(p.unitContent)} mg</button>`).join('')}</div>` : ''}
       <p class="small">${g.from === 'plan' ? `Con las cantidades de tu plan «${esc(g.label)}»${g.now.length ? '. La de ahora, resaltada' : ''}.` : g.from ? 'Con las cantidades de tu protocolo.' : ''}</p>
       <div class="tbl">${table(g, g.sel.unitContent, 0)}</div>
       ${holdFor(g.sel.id)?.noTable ? '' : `<label class="small">Otra cantidad de agua (ml)<input type="number" step="any" min="0" inputmode="decimal" data-ml placeholder="p. ej. 2,5"></label>`}
@@ -197,7 +199,7 @@ export async function viales(view, r, ctx) {
   const others = [...new Map(all.filter((p) => !isVial(p) && ['plan', 'protocolo'].includes(p.status)).map((p) => [p.substance, p])).values()].sort((a, b) => a.substance.localeCompare(b.substance, 'es'));
   view.innerHTML = `<h1>Preparar viales</h1>
     <p class="small">Toca una sustancia. La app busca el agua con la que <strong>tus cantidades caen en una raya de la jeringa</strong>, sin decimales. Es aritmética, no una preparación oficial: puedes usar otra.</p>
-    <div class="card stocktop"><p>${st.set ? `<strong>${closed}</strong> ${closed === 1 ? 'vial cerrado' : 'viales cerrados'} en casa` : 'Anota cuántos viales tenéis y la app los irá descontando.'}</p><a class="btn sec slim" href="#/existencias">${st.set ? 'Cambiar' : 'Anotar los que hay'}</a></div>
+    ${gapsHTML(gs)}<div class="card stocktop"><p>${st.set ? `<strong>${closed}</strong> ${closed === 1 ? 'vial cerrado' : 'viales cerrados'} en casa` : 'Anota cuántos viales tenéis y la app los irá descontando.'}</p><a class="btn sec slim" href="#/existencias">${st.set ? 'Cambiar' : 'Anotar los que hay'}</a></div>
     ${used.length ? `<h2 class="grp">En tus planes</h2>${used.map(card).join('')}` : ''}
     ${rest.length ? `<h2 class="grp">${used.length ? 'El resto de tu lista' : 'Tu lista'}</h2>${rest.map(card).join('')}` : ''}
     <details class="card"><summary>No se reconstituyen (${others.length})</summary><p class="small muted">Vienen listas o se mezclan con agua para beber: lo que dice tu protocolo está en su ficha.</p><ul class="small">${others.map((p) => `<li>${esc(p.substance)} · ${esc(p.form)}</li>`).join('')}</ul></details>
@@ -214,10 +216,12 @@ export async function viales(view, r, ctx) {
       await putStock(ctx, s); list.forEach((x) => { x.max = s.max; }); if (ml) ml.value = ''; paint();
     });
     $$('[data-mg]', el).forEach((b) => b.addEventListener('click', () => { g.sel = g.vials.find((p) => p.id === b.dataset.pid); $$('[data-mg]', el).forEach((x) => x.classList.toggle('sec', x !== b)); paint(); }));
+    el.querySelector('[data-amounts]')?.addEventListener('click', async () => { if (await amountsDialog(ctx, g.plan)) viales(view, { ...r, arg: g.key }, ctx); });
     $$('[data-early]', el).forEach((b) => b.addEventListener('click', async () => { b.disabled = true; await answerEarly(ctx, g.plan, b.dataset.early === 'si'); viales(view, { ...r, arg: g.key }, ctx); }));
     el.querySelector('[data-save]')?.addEventListener('click', async () => {
       if (await vialDialog(ctx, g.plan, { preset: { mg: g.sel.unitContent, ml: Number(ml?.value) || bestWater(g, g.sel.unitContent)?.ml || '', days: vialDays(g.sel.id) } })) viales(view, { ...r, arg: g.key }, ctx);
     });
   });
+  $$('[data-gap], [data-gapno]', view).forEach((b) => b.addEventListener('click', async () => { if (await answerGap(ctx, gs.find((x) => x.key === (b.dataset.gap || b.dataset.gapno)), !!b.dataset.gap)) viales(view, r, ctx); }));
   if (want) view.querySelector(`.vialc[data-g="${CSS.escape(want)}"]`)?.scrollIntoView({ block: 'start' });
 }

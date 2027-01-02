@@ -1,8 +1,8 @@
 // Service worker: funciona sin conexión y gestiona avisos.
-const CACHE = 'registro-v41'; // igual que APP_VERSION en js/app.js
+const CACHE = 'registro-v42'; // igual que APP_VERSION en js/app.js
 const ASSETS = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
   'js/app.js', 'js/ui.js', 'js/model.js', 'js/store.js', 'js/catalog.js', 'js/safety.js', 'js/notify.js', 'js/views1.js', 'js/views2.js', 'js/views3.js',
-  'js/schedule.js', 'js/text.js', 'js/hoy.js', 'js/pausas.js', 'js/ajustes.js', 'js/vial.js', 'js/viales.js', 'js/stock.js', 'js/cambios.js', 'fonts/atkinson-400.woff2', 'fonts/atkinson-700.woff2'];
+  'js/schedule.js', 'js/text.js', 'js/hoy.js', 'js/pausas.js', 'js/ajustes.js', 'js/vial.js', 'js/viales.js', 'js/stock.js', 'js/tomas.js', 'js/cambios.js', 'fonts/atkinson-400.woff2', 'fonts/atkinson-700.woff2'];
 
 // cache: 'reload' → la versión nueva se instala con archivos recién descargados, nunca con copias viejas del navegador.
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });
