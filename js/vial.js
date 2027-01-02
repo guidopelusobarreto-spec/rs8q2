@@ -36,6 +36,15 @@ export function waterFor(mg, doses, ml) {
 }
 export const rankWater = (mg, doses) => WATER_STEPS.map((ml) => waterFor(mg, doses, ml)).filter(Boolean)
   .sort((a, b) => Number(b.exact && b.fits) - Number(a.exact && a.fits) || Number(b.fits) - Number(a.fits) || a.cost - b.cost);
+// La propuesta. Si el vial anterior de esa sustancia tenía otra concentración «buena», se repite: así las mismas UI siguen siendo los
+// mismos mg y nadie se pone el doble o la mitad por costumbre.
+const sameConc = (a, b) => Math.abs(a - b) < 1e-6;
+export function pickWater(mg, doses, prevConc = null) {
+  const rank = rankWater(mg, doses);
+  return (prevConc && rank.find((x) => x.exact && x.fits && sameConc(x.conc, prevConc))) || rank[0] || null;
+}
+// «10 UI = 1 mg», si sale un número entero.
+export const ruleText = (conc) => { const u = 100 / conc; return Math.abs(u - Math.round(u)) < 1e-6 && u >= 1 ? `${Math.round(u)}\u00a0UI = 1\u00a0mg` : ''; };
 // Sustancias en las que no se propone agua: la cantidad del texto no cuadra con lo que otros cuentan al inyectarla. Revisado el 1-1-2027.
 const HOLD = [
   [/^amq/, { noTable: true, html: 'Tu ficha pone la cantidad «oral o SC». En el <a href="https://glp1forum.com/threads/5-amino-1mq-injectable-experiences.18621/" target="_blank" rel="noopener">foro consultado</a>, varios se inyectan 5–10 mg al día, y los 50–150 mg que citan suelen ser por vía oral. No hay estudios en personas. Por eso aquí no se calculan marcas para inyectar esa cantidad.' }],
@@ -43,9 +52,11 @@ const HOLD = [
 ];
 export const holdFor = (productId) => HOLD.find(([re]) => re.test(productId || ''))?.[1] || null;
 export const subKey = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[\s(—+]/)[0];
+const stockOf = async (ctx) => (await ctx.store?.get('settings', 'vialStock')) || {};
 // Otras personas de la app con un plan abierto de la misma sustancia: pueden compartir el vial.
 export async function sharersOf(ctx, plan, today = todayISO()) {
   const m = ctx.model, all = await m.products(), key = (p) => subKey(all.find((x) => x.id === p.productId)?.substance || p.substance), out = [];
+  if ((await stockOf(ctx)).share?.[key(plan)] === false) return out;
   for (const pr of await m.profiles()) {
     if (pr.id === ctx.profileId) continue;
     const p = (await m.list('plans', pr.id)).filter((x) => !x.closed && key(x) === key(plan) && !(planEnd(x) && planEnd(x) < today)).sort((a, b) => a.start.localeCompare(b.start))[0];
@@ -68,14 +79,38 @@ export function sharedUse(mg, doses, days) {
   const n = Math.min(Math.floor(mg / per + 1e-9), Math.floor(days / every) + 1);
   return { per: r1(per, 1000), every, n, last: (n - 1) * every, left: r1(mg - n * per, 1000) };
 }
-// Tomas de las personas con las que se comparte el vial: se descuentan de lo que queda.
-export async function withShared(ctx, plans, admins) {
-  const extra = [];
-  for (const p of plans) for (const s of p.vial?.shared || []) {
-    const o = (await ctx.model.list('plans', s.profileId)).find((x) => x.id === s.planId);
-    if (o) for (const a of await ctx.model.list('administrations', s.profileId)) if (belongsTo(a, o)) extra.push({ ...a, sharedPlan: p.id });
+// De los viales cerrados, el que menos se desperdicia antes de caducar con lo que se pone ahora; a igualdad, el de menos mg.
+export function bestSealed(list, doses, days) {
+  const waste = (mg) => { const u = doses?.length ? sharedUse(mg, doses, days) : null; return u && u.n ? u.left / mg : u ? 2 : 0; };
+  return [...(list || [])].sort((a, b) => waste(a.mg) - waste(b.mg) || a.mg - b.mg)[0] || null;
+}
+// El vial de verdad de cada plan. Si la sustancia se comparte, vale el último que haya preparado cualquiera, y se descuentan las tomas
+// de todos. También sirve el de otro plan propio de la misma sustancia (p. ej. el ciclo anterior).
+// plan(p) → copia del plan con { vial, _owners, _shared, _need, _sealed, _prev }; admins: tomas propias y las que cuentan para ese vial.
+export async function homeVials(ctx, plans, admins, today = todayISO()) {
+  const m = ctx.model, st = await stockOf(ctx), all = await m.products(), sub = new Map(all.map((p) => [p.id, subKey(p.substance)]));
+  const key = (p) => sub.get(p.productId) || subKey(p.substance), at = (v) => `${v.date}T${v.time || '00:00'}`, others = [], out = new Map(), extra = [];
+  for (const pr of await m.profiles()) if (pr.id !== ctx.profileId) others.push({ id: pr.id, name: pr.name, plans: await m.list('plans', pr.id), admins: await m.list('administrations', pr.id) });
+  const mine = ctx.profileId ? await m.list('plans', ctx.profileId) : plans;
+  for (const p of plans) {
+    const k = key(p), shared = others.length > 0 && (st.share?.[k] ?? st.def ?? !!p.vial?.shared?.length);
+    const pool = [{ id: ctx.profileId, plans: mine, admins }, ...(shared ? others : [])].map((o) => ({ ...o, plans: o.plans.filter((x) => key(x) === k) }));
+    const have = pool.flatMap((o) => o.plans.filter((x) => x.vial).map((x) => ({ profileId: o.id, planId: x.id, v: x.vial }))).sort((a, b) => at(b.v).localeCompare(at(a.v)) || Number(b.planId === p.id) - Number(a.planId === p.id));
+    const cur = have[0]?.v || null, old = [...have.map((x) => x.v), ...pool.flatMap((o) => o.plans.flatMap((x) => x.pastVials || []))].filter((v) => cur && at(v) < at(cur)).sort((a, b) => at(b).localeCompare(at(a)))[0] || null;
+    for (const o of pool) for (const a of o.admins) if (!(o.id === ctx.profileId && belongsTo(a, p)) && (o.plans.some((x) => belongsTo(a, x)) || sub.get(a.productId) === k)) extra.push({ ...a, sharedPlan: p.id });
+    // Lo que hace falta para la próxima vez de todos los que lo comparten.
+    const live = (x) => !x.closed && !(planEnd(x) && planEnd(x) < today), need = [p, ...(shared ? others.map((o) => o.plans.find((x) => key(x) === k && live(x))).filter(Boolean) : [])].map((x) => nowDose(x, today)).filter(Boolean);
+    out.set(p.id, { ...p, vial: cur, _shared: shared, _prev: old, _owners: cur ? have.filter((x) => at(x.v) === at(cur) && Number(x.v.mg) === Number(cur.mg)) : [],
+      _doses: need, _need: need.length > 1 ? r1(need.reduce((t, d) => t + d.mg, 0), 1000) : null,
+      _sealed: st.set ? all.filter((x) => sub.get(x.id) === k && st.n?.[x.id] > 0 && Number(x.unitContent) > 0).map((x) => ({ id: x.id, mg: Number(x.unitContent), n: st.n[x.id] })).sort((a, b) => a.mg - b.mg) : null });
   }
-  return extra.length ? [...admins, ...extra] : admins;
+  return { plan: (p) => out.get(p.id) || p, admins: [...admins, ...extra], expiry: vialExpiry };
+}
+const sealedLine = (list) => (list == null ? '' : list.length ? `Cerrados: ${list.map((x) => `${x.n} de ${fmtNum(x.mg)}\u00a0mg`).join(' y ')}.` : 'No quedan viales cerrados.');
+// Aviso si este vial no lleva la misma concentración que el anterior.
+function scaleNote(v, prev, dose) {
+  const a = vialConc(prev), b = vialConc(v), x = dose && doseVolume(prev, dose.amount, dose.unit), y = dose && doseVolume(v, dose.amount, dose.unit);
+  return a && b && !sameConc(a, b) && x && y ? `Cambia la escala: con el vial anterior ${esc(amountText({ amount: dose.amount, amountMax: null, unit: dose.unit }))} eran ${uiText(x)}; con este son <strong>${uiText(y)}</strong>.` : '';
 }
 // Lo gastado desde que se preparó (tomas hechas con cantidad en mg o mcg).
 export function vialStatus(plan, admins, today = todayISO()) {
@@ -95,13 +130,19 @@ const doseLine = (v, phases) => phaseDoses(v, phases).map((x) => `${esc(amountTe
 
 // Línea para las tarjetas de Hoy.
 export function vialBox(plan, phase, admins, today = todayISO()) {
-  if (!plan.vial) return plan.prep ? `<p class="freq vial">Vial sin preparar. <button class="link" data-vial="${plan.id}">Anotar que lo preparo</button></p>` : '';
-  const v = plan.vial, s = vialStatus(plan, admins, today), line = doseLine(v, [phase]);
-  const min = Math.min(...phaseDoses(v, [phase]).map((x) => x.vol.mg));
-  return `${line ? `<p class="freq vial">${line} <span class="small">(jeringa U-100)</span></p>` : ''}
-    <p class="freq">Vial del ${esc(fmtDate(v.date).slice(0, 5))}: quedan unos ${n2(s.left)}\u00a0mg${v.shared?.length ? ' (compartido)' : ''} · ${s.expired ? '' : `caduca el ${esc(fmtDate(s.expires))}`}</p>
-    ${s.expired ? `<p><span class="chip bad">Vial caducado el ${esc(fmtDate(s.expires))}</span> <button class="link" data-vial="${plan.id}">Preparar otro</button></p>` : Number.isFinite(min) && s.left < min ? `<p><span class="chip warn">No llega para otra toma</span> <button class="link" data-vial="${plan.id}">Preparar otro</button></p>` : ''}`;
+  const btn = (t) => `<button class="link" data-vial="${plan.id}">${t}</button>`, sealed = sealedLine(plan._sealed);
+  if (!plan.vial) return plan.prep || plan._sealed?.length ? `<p class="freq vial">Vial sin preparar. ${btn('Anotar que lo preparo')}</p>${sealed ? `<p class="freq small">${sealed}</p>` : ''}` : '';
+  const v = plan.vial, s = vialStatus(plan, admins, today), line = doseLine(v, [phase]), ds = phaseDoses(v, [phase]);
+  const min = Math.min(...ds.map((x) => x.vol.mg)), note = diffDays(v.date, today) < 7 ? scaleNote(v, plan._prev, ds[0]) : '';
+  const warn = s.expired ? `<span class="chip bad">Vial caducado el ${esc(fmtDate(s.expires))}</span> ${btn('Preparar otro')}`
+    : Number.isFinite(min) && s.left < min - 1e-9 ? `<span class="chip warn">No llega para otra toma</span> ${btn('Preparar otro')}`
+      : plan._need && s.left < plan._need - 1e-9 ? `<span class="chip warn">No llega para la próxima vez de todos (${n2(plan._need)}\u00a0mg)</span> ${btn('Preparar otro')}` : '';
+  return `${line ? `<p class="freq vial">${line} <span class="small">(jeringa U-100)</span></p>` : ''}${note ? `<p><span class="chip warn">Ojo</span> ${note}</p>` : ''}
+    <p class="freq">Vial del ${esc(fmtDate(v.date).slice(0, 5))}${plan._shared ? ', compartido' : ''}: quedan unos ${leftText(v, s)}${s.expired ? '' : ` · caduca el ${esc(fmtDate(s.expires))}`}</p>
+    ${sealed ? `<p class="freq small">${sealed}</p>` : ''}${warn ? `<p>${warn}</p>` : ''}`;
 }
+// «12 de 15 mg (1,2 ml)»
+export const leftText = (v, s) => `<strong>${n2(s.left)} de ${n2(v.mg)}\u00a0mg</strong> (${n2(r1(s.left / s.conc, 100))}\u00a0ml)`;
 
 // Tarjeta del plan.
 export function vialCard(plan, admins, today = todayISO(), vkey = '') {
@@ -111,7 +152,8 @@ export function vialCard(plan, admins, today = todayISO(), vkey = '') {
         <dt>Preparado</dt><dd>${esc(fmtDate(v.date))}${v.time ? ` a las ${esc(v.time)}` : ''}</dd>
         <dt>Caduca</dt><dd>${esc(fmtDate(s.expires))} ${s.expired ? '<span class="chip bad">Caducado</span>' : `(${s.daysLeft === 0 ? 'hoy' : `quedan ${s.daysLeft} ${s.daysLeft === 1 ? 'día' : 'días'}`})`}</dd>
         <dt>Escribe en el vial</dt><dd><strong>${n2(s.conc)} mg/ml · ${esc(fmtDate(v.date).slice(0, 5))} → ${esc(fmtDate(s.expires).slice(0, 5))}</strong></dd>
-        <dt>Queda</dt><dd>unos ${n2(s.left)} mg (${s.doses} ${s.doses === 1 ? 'toma registrada' : 'tomas registradas'} de este vial${v.shared?.length ? ', sumando las de quien lo comparte' : ''})</dd></dl>
+        <dt>Queda</dt><dd>unos ${leftText(v, s)} · ${s.doses} ${s.doses === 1 ? 'toma registrada' : 'tomas registradas'} de este vial${plan._shared ? ', entre todos' : ''}</dd>
+        ${plan._sealed ? `<dt>Cerrados</dt><dd>${plan._sealed.length ? plan._sealed.map((x) => `${x.n} de ${fmtNum(x.mg)} mg`).join(' y ') : 'ninguno'}</dd>` : ''}</dl>
       ${rows.length ? `<div class="table-wrap"><table class="vial-table"><thead><tr><th>Cantidad</th><th>Jeringa U-100</th><th>Volumen</th></tr></thead><tbody>${rows.map((x) => `<tr><th scope="row">${esc(amountText({ amount: x.amount, amountMax: null, unit: x.unit }))}</th><td><strong>${uiText(x.vol)}</strong></td><td>${n2(x.vol.ml)} ml</td></tr>`).join('')}</tbody></table></div>` : ''}
       <p class="small muted">Cálculo con los datos que escribiste. «UI» son las marcas de una jeringa de insulina U-100 (100 marcas = 1 ml).</p>`
     : `<p class="muted">${plan.prep ? `Sin preparar. Tu protocolo: ${n2(plan.prep.mg)} mg con ${n2(plan.prep.ml)} ml de agua bacteriostática, ${plan.prep.days} días en nevera.` : 'Sin datos. Anota los mg del vial y los ml de agua y la app calcula las marcas de la jeringa.'}</p>`}
@@ -120,49 +162,55 @@ export function vialCard(plan, admins, today = todayISO(), vkey = '') {
 }
 
 // Anotar un vial nuevo o corregir el actual, con el cálculo a la vista antes de guardar.
-export async function vialDialog(ctx, plan, { fix = false, preset = null } = {}) {
-  const cur = fix ? plan.vial : null, own = (await ctx.model.product(plan.productId))?.unitContent;
-  const others = await sharersOf(ctx, plan), hold = holdFor(plan.productId), linked = (cur || plan.vial)?.shared || [];
-  const doses = [...amountsOf(plan.phases || []), ...others.flatMap((o) => amountsOf(o.plan.phases || []))];
-  const best = (mg) => (hold ? null : rankWater(Number(mg), doses)[0] || null);
-  const base = { ...(cur || preset || plan.vial || plan.prep || { mg: own ?? '', days: vialDays(plan.productId) }) };
+export async function vialDialog(ctx, raw, { fix = false, preset = null } = {}) {
+  const m = ctx.model, product = await m.product(raw.productId), key = subKey(product?.substance || raw.substance), st = await stockOf(ctx);
+  const plan = (await homeVials(ctx, [raw], await m.list('administrations', ctx.profileId))).plan(raw), cur = fix ? plan.vial : null, prev = fix ? plan._prev : plan.vial;
+  const people = (await m.profiles()).filter((p) => p.id !== ctx.profileId), others = await sharersOf(ctx, raw), hold = holdFor(raw.productId);
+  const doses = [...amountsOf(raw.phases || []), ...others.flatMap((o) => amountsOf(o.plan.phases || []))], now1 = amountsOf([phaseFor(raw, todayISO())].filter((f) => f && !f.none))[0] || doses[0];
+  const best = (mg) => (hold ? null : pickWater(Number(mg), doses, vialConc(prev)));
+  // Sin datos propios: el vial cerrado que menos se desperdicia con lo de ahora.
+  const first = bestSealed(plan._sealed, plan._doses, vialDays(raw.productId))?.mg, base = { ...(cur || preset || (raw.prep && { ...raw.prep }) || { mg: first ?? plan.vial?.mg ?? product?.unitContent ?? '', days: vialDays(raw.productId) }) };
   if (!(Number(base.ml) > 0) && Number(base.mg) > 0) base.ml = best(base.mg)?.ml ?? '';
   const now = new Date().toTimeString().slice(0, 5);
   const ok = await dialog(`<form><h2>${fix ? 'Corregir el vial' : 'Vial preparado'}</h2>
+    ${!fix && plan._sealed?.length ? `<p class="small">${sealedLine(plan._sealed)} Al guardar se descuenta uno.</p>` : ''}
     <div class="grid">${field('Contenido del vial (mg)', inp('mg', base.mg ?? '', 'type="number" step="any" min="0" inputmode="decimal" required'), true)}${field('Agua añadida (ml)', inp('ml', base.ml ?? '', 'type="number" step="any" min="0" inputmode="decimal" required'), true)}</div>
     <div class="guide" id="vialCalc" aria-live="polite"></div>
-    ${others.map((o, i) => `<label class="check"><input type="checkbox" name="sh${i}"${linked.some((s) => s.planId === o.plan.id) ? ' checked' : ''}> Lo comparto con ${esc(o.name)}: se descuentan también sus tomas</label>`).join('')}
-    ${others.length ? '<p class="small muted">Lo ideal es un vial por persona. Si lo compartís, aguja y jeringa nuevas cada vez que alguien saque líquido.</p>' : ''}
+    ${people.length ? `<label class="check"><input type="checkbox" name="share"${plan._shared ? ' checked' : ''}> Lo comparto con ${people.map((p) => esc(p.name)).join(' y ')}: se descuentan también sus tomas</label>
+    <p class="small muted">Lo ideal es un vial por persona. Si lo compartís, aguja y jeringa nuevas cada vez que alguien saque líquido.</p>` : ''}
     <div class="grid">${field('Día en que lo preparaste', inp('date', cur?.date || todayISO(), 'type="date" required'), true)}${field('Hora', inp('time', cur?.time || now, 'type="time"'))}
     ${field('Días hasta que caduca', inp('days', base.days ?? 28, 'type="number" min="1" max="365" required'), true)}</div>
     <p class="small muted">Comprueba los mg de tu vial: si no son esos, las UI salen mal. Los 28 días son la norma general para agua bacteriostática (con conservante) en nevera; el agua estéril sin conservante no sirve para guardar el vial.</p>
     <div class="row"><button class="ok">Guardar</button><button type="button" class="ghost" data-close>Cancelar</button></div></form>`, {
     onOpen: (dl) => {
+      let lastMg = String(base.mg ?? '');
       const calc = () => {
-        const g = (n) => dl.querySelector(`[name=${n}]`).value, v = { mg: g('mg'), ml: g('ml'), date: g('date'), days: g('days') }, c = vialConc(v), rows = c ? phaseDoses(v, plan.phases || []) : [];
+        const g = (n) => dl.querySelector(`[name=${n}]`).value, v = { mg: g('mg'), ml: g('ml'), date: g('date'), days: g('days') }, c = vialConc(v), rows = c ? phaseDoses(v, raw.phases || []) : [], note = c ? scaleNote(v, prev, now1) : '';
         dl.querySelector('#vialCalc').innerHTML = !c ? '<p>Escribe los mg y los ml para ver el cálculo.</p>'
-          : `<p><strong>${n2(c)} mg/ml</strong>${rows.length ? `<br>${rows.map((x) => `${esc(amountText({ amount: x.amount, amountMax: null, unit: x.unit }))} = <strong>${uiText(x.vol)}</strong> (${n2(x.vol.ml)} ml)`).join('<br>')}` : ''}${v.date ? `<br>Caduca el ${esc(fmtDate(vialExpiry(v)))}` : ''}</p>
+          : `<p><strong>${n2(c)} mg/ml</strong>${ruleText(c) ? ` · ${ruleText(c)}` : ''}${rows.length ? `<br>${rows.map((x) => `${esc(amountText({ amount: x.amount, amountMax: null, unit: x.unit }))} = <strong>${uiText(x.vol)}</strong> (${n2(x.vol.ml)} ml)`).join('<br>')}` : ''}${v.date ? `<br>Caduca el ${esc(fmtDate(vialExpiry(v)))}` : ''}</p>
+            ${note ? `<p><span class="chip warn">Ojo</span> ${note}</p>` : ''}
             ${rows.some((x) => x.vol.ui > 100) ? '<p><span class="chip bad">No cabe en una jeringa de 1 ml</span></p>' : rows.some((x) => x.vol.ui < 5) ? '<p><span class="chip warn">Menos de 5 UI: difícil de medir con precisión</span></p>' : ''}
             ${hold ? `<p class="small">${hold.html}</p>` : ''}`;
         const b = best(v.mg), w = waterFor(Number(v.mg), doses, Number(v.ml));
-        if (b?.exact && b.fits && !(w?.exact && w.fits)) {
-          dl.querySelector('#vialCalc').insertAdjacentHTML('beforeend', `<p>Con <strong>${n2(b.ml)} ml</strong> todas las cantidades caen en una raya entera. <button type="button" class="sec slim" id="useMl">Usar ${n2(b.ml)} ml</button></p>`);
+        if (b?.exact && b.fits && (!(w?.exact && w.fits) || (note && !sameConc(w.conc, b.conc)))) {
+          dl.querySelector('#vialCalc').insertAdjacentHTML('beforeend', `<p>Con <strong>${n2(b.ml)} ml</strong> todas las cantidades caen en una raya entera${prev && sameConc(b.conc, vialConc(prev)) ? ' y la escala es la misma que en el vial anterior' : ''}. <button type="button" class="sec slim" id="useMl">Usar ${n2(b.ml)} ml</button></p>`);
           dl.querySelector('#useMl').addEventListener('click', () => { dl.querySelector('[name=ml]').value = b.ml; calc(); });
         }
       };
+      // Al cambiar los mg se vuelve a proponer el agua: con los ml de otro vial las UI saldrían mal.
+      dl.querySelector('[name=mg]').addEventListener('change', (e) => { if (!fix && e.target.value !== lastMg) { const b = best(e.target.value); if (b) dl.querySelector('[name=ml]').value = b.ml; } lastMg = e.target.value; calc(); });
       dl.querySelector('form').addEventListener('input', calc); calc();
     },
     onSubmit: async (d) => {
-      const me = { profileId: ctx.profileId, planId: plan.id }, sh = others.filter((o, i) => d[`sh${i}`]).map((o) => ({ profileId: o.profileId, planId: o.plan.id, plan: o.plan }));
-      const link = (skip) => [me, ...sh].filter((x) => x.planId !== skip).map(({ profileId, planId }) => ({ profileId, planId }));
-      const same = (x) => !!x && !!plan.vial && x.date === plan.vial.date && Number(x.mg) === Number(plan.vial.mg);
-      await ctx.model.saveVial(ctx.profileId, plan.id, { ...d, shared: link(plan.id) }, { fix });
-      // El mismo vial se anota también en el plan de la otra persona; si se deja de compartir, se desvincula.
-      for (const o of sh) await ctx.model.saveVial(o.profileId, o.planId, { ...d, shared: link(o.planId) }, { fix: fix && same(o.plan.vial) });
-      if (fix) for (const o of others) if (!sh.some((x) => x.planId === o.plan.id) && o.plan.vial?.shared?.some((x) => x.planId === plan.id)) await ctx.model.saveVial(o.profileId, o.plan.id, { ...o.plan.vial, shared: [] }, { fix: true });
+      const share = people.length ? !!d.share : null;
+      if (share != null && st.share?.[key] !== share) await ctx.store.put('settings', { n: {}, def: null, set: '', ...st, id: 'vialStock', share: { ...st.share, [key]: share } });
+      if (fix) for (const o of plan._owners) await m.saveVial(o.profileId, o.planId, d, { fix: true }); // el mismo vial puede estar anotado en los dos planes
+      else await m.saveVial(ctx.profileId, raw.id, d);
+      const { takeVial } = await import('./stock.js');
+      const left = await takeVial(ctx, key, d.mg, fix ? { back: cur.mg } : {});
+      toast(`${fix ? 'Vial corregido' : 'Vial anotado'}${left && !fix ? ` · ${sealedLine(left)}` : ''}`, 4000);
       return true;
     },
   });
-  if (ok) toast(fix ? 'Vial corregido' : 'Vial anotado');
   return ok;
 }

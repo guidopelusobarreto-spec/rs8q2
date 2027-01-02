@@ -3,7 +3,7 @@ import { esc, $, $$, toast, dialog, fmtDate, field, inp } from './ui.js';
 import { todayISO, planEnd, planBaseEnd, diffDays, addDays, planWeek, pausedOn, pausesOf, notesFor, restWindow, restText } from './model.js';
 import { pauseText, pauseDialog, resumeDialog } from './pausas.js';
 import { feelChip, feelDialog, guideBox, startDialog, guideContext, guideHTML, switchDialog, pendingDoses, reviewDialog, quickDialog, calendarDialog, calendarAuto, calendarUntil, calendarPending, openInFossify, syncCalendar, finishDialog } from './ajustes.js';
-import { vialBox, vialDialog, doseVolume, uiText, withShared } from './vial.js';
+import { vialBox, vialDialog, doseVolume, uiText, homeVials, subKey } from './vial.js';
 import { MOMENTS, scheduleText, amountText, adherence, totalWeeks, substanceWeek, substanceWeekText, realAmount, doneWhen, demandWarnings } from './schedule.js';
 import { fmtDoc, fichaHTML, splitFichas, cleanInline } from './text.js';
 import { productOptions, exceedFlow } from './views1.js';
@@ -80,8 +80,11 @@ export async function hoy(view, r, ctx) {
   const [ag, plans] = [await m.agenda(pid, date), await m.list('plans', pid)];
   const labels = await m.planLabels(plans), admins = await m.list('administrations', pid);
   const L = (p) => labels.get(p.id);
-  const vadmins = await withShared(ctx, plans, admins);
-  const vial = (p, ph) => (date === t && !p.closed ? vialBox(p, ph, vadmins, t) : '');
+  const home = await homeVials(ctx, plans, admins, t);
+  const vial = (p, ph) => (date === t && !p.closed ? vialBox(home.plan(p), ph, home.admins, t) : '');
+  // Sustancias con vial compartido: la toma de la otra persona se puede registrar desde aquí, para que cuadre lo que queda.
+  const mates = await matesOf(ctx, plans.filter((p) => home.plan(p)._shared && !p.closed), date);
+  const mate = (p) => (mates.get(p.id) || []).map((x) => `<p class="freq mate">${esc(x.name)}, ${esc(amountText(x.it.phase) || '—')}: ${x.done ? `<span class="chip ok">✓ ${esc(realAmount(x.done, x.it.phase) ? amountText({ amount: x.done.amount, amountMax: null, unit: x.done.unit }) : 'Hecho')} a las ${esc(x.done.time)}</span>` : `<button class="link" data-mate="${p.id}|${x.profileId}">Registrar su toma</button>`}</p>`).join('');
   const runs = runsOf(plans, labels);
   const active = runs.filter((x) => x.start <= addDays(date, 14) && (!x.end || x.end >= date));
   const paused = pausedGroups(runs, date);
@@ -118,7 +121,7 @@ export async function hoy(view, r, ctx) {
     return `<div class="dose ${cls}" style="--h:${hueFor(label)}"><div class="top"><span class="name">${esc(label)}</span><span class="amt">${amtHead(s.phase, sa)}</span></div>
       ${planLine(s.phase, sa)}${wk(s.plan)}${freqLine(s.phase, s.sched)}${vial(s.plan, s.phase)}${when && s.sched.perDay > 1 ? `<p class="freq">${esc(when)}</p>` : ''}${guideBox(notesFor(s.plan, date))}${proto(s.plan)}
       ${s.status === 'snoozed' ? `<p><span class="chip warn">Pospuesta hasta las ${new Date(s.snoozedUntil).toTimeString().slice(0, 5)}</span></p>` : ''}
-      <div class="acts">${acts}</div></div>`;
+      <div class="acts">${acts}</div>${mate(s.plan)}</div>`;
   };
   const groups = GROUPS.map(([k, l]) => [l, ag.slots.filter((s) => groupOf(s) === k)]).filter(([, a]) => a.length);
   const weekly = ag.weekly.map((w, i) => {
@@ -126,7 +129,7 @@ export async function hoy(view, r, ctx) {
     return `<div class="dose ${done ? 'done' : ''}" style="--h:${hueFor(label)}"><div class="top"><span class="name">${esc(label)}</span><span class="amt">${amtHead(w.phase, wa)}</span></div>
       ${planLine(w.phase, wa)}${wk(w.plan)}${freqLine(w.phase, w.sched)}${vial(w.plan, w.phase)}${guideBox(notesFor(w.plan, date))}${proto(w.plan)}<p class="freq">Esta semana del plan (${fmtDate(w.weekStart)} – ${fmtDate(w.weekEnd)}): <strong>${w.count} de ${w.needed}</strong></p>
       <div class="acts">${w.today.length ? `<span><span class="chip ok">✓ Hecho ${doneWhen(date, t)}a las ${esc(w.today[w.today.length - 1].time)}</span>${otherAmt(w.today[w.today.length - 1], w.phase)}${feelChip(w.today[w.today.length - 1])}</span>${feelBtn(w.today[w.today.length - 1])}<button class="link" data-undo="${w.today[w.today.length - 1].id}">Deshacer</button>`
-        : done ? '<span class="chip ok">✓ Completo esta semana</span>' : `<button class="ok" data-do="wdone" data-i="${i}">Hecho hoy</button><button class="ghost" data-do="wother" data-i="${i}">Otro día o cantidad</button>`}</div></div>`;
+        : done ? '<span class="chip ok">✓ Completo esta semana</span>' : `<button class="ok" data-do="wdone" data-i="${i}">Hecho hoy</button><button class="ghost" data-do="wother" data-i="${i}">Otro día o cantidad</button>`}</div>${mate(w.plan)}</div>`;
   }).join('');
   const demand = ag.demand.map((d, i) => {
     const label = L(d.plan), max = d.sched.maxPerWeek, mm = d.sched.maxPerMonth, a = d.today[d.today.length - 1];
@@ -145,7 +148,7 @@ export async function hoy(view, r, ctx) {
       <p class="freq">${x.last ? `Última: ${esc(fmtDate(x.last.forDate || x.last.date))} · ` : ''}${x.from === x.to ? `Toca desde el ${esc(fmtDate(x.from))}` : `Toca entre el ${esc(fmtDate(x.from))} y el ${esc(fmtDate(x.to))}`}</p>
       ${x.late ? '<p><span class="chip warn">Pasado el plazo de tu texto</span></p>' : ''}
       <div class="acts">${a ? `<span><span class="chip ok">✓ Hecho a las ${esc(a.time)}</span>${otherAmt(a, x.phase)}${feelChip(a)}</span>${feelBtn(a)}<button class="link" data-undo="${a.id}">Deshacer</button>`
-        : `<button class="ok" data-do="idone" data-i="${i}">Hecho</button><button class="ghost" data-do="iother" data-i="${i}">Otro día o cantidad</button>`}</div></div>`;
+        : `<button class="ok" data-do="idone" data-i="${i}">Hecho</button><button class="ghost" data-do="iother" data-i="${i}">Otro día o cantidad</button>`}</div>${mate(x.plan)}</div>`;
   }).join('');
   const unknown = ag.unknown.map((u) => `<div class="dose" style="--h:${hueFor(L(u.plan))}"><div class="top"><span class="name">${esc(L(u.plan))}</span><span class="amt">${esc(amountText(u.phase))}</span></div>
       <p class="freq">«${esc(u.phase.frequency || 'sin frecuencia')}»: no sé qué días toca.</p><p><a href="#/plan/${u.plan.id}">Indicar la frecuencia en el plan</a></p></div>`).join('');
@@ -171,7 +174,7 @@ export async function hoy(view, r, ctx) {
   const again = () => hoy(view, r, ctx);
   const slot = (k) => ag.slots.find((s) => s.key === k);
   view.onclick = async (e) => {
-    const b = e.target.closest('button[data-do], button[data-undo], button[data-feel], button[data-quick], button[data-next], button[data-stop], button[data-vial], button[data-fin], button[data-ics], #pendBtn, #icsMore, #icsOpen');
+    const b = e.target.closest('button[data-do], button[data-undo], button[data-feel], button[data-quick], button[data-next], button[data-stop], button[data-vial], button[data-mate], button[data-fin], button[data-ics], #pendBtn, #icsMore, #icsOpen');
     if (!b) return;
     b.disabled = true;
     try {
@@ -179,6 +182,19 @@ export async function hoy(view, r, ctx) {
       if (b.id === 'icsOpen') { await openInFossify(ctx); return again(); }
       if (b.id === 'pendBtn') { await reviewDialog(ctx, pend, L); return again(); }
       if (b.dataset.vial) { await vialDialog(ctx, plans.find((p) => p.id === b.dataset.vial)); return again(); }
+      if (b.dataset.mate) {
+        const [planId, who] = b.dataset.mate.split('|'), x = mates.get(planId).find((y) => y.profileId === who), f = x.it.phase, v = home.plan(plans.find((p) => p.id === planId)).vial;
+        const ui = (a) => { const q = v && doseVolume(v, a, f.unit); return q ? uiText(q) : ''; }, picks = [f.amount, f.amountMax].filter((a) => a != null);
+        const res = await dialog(`<form><h2>Toma de ${esc(x.name)}</h2><p class="small">${esc(x.label)} · su plan: <strong>${esc(amountText(f) || '—')}</strong>. Se guarda en su perfil.</p>
+          ${picks.length > 1 ? `<div class="row">${picks.map((a) => `<button type="button" class="sec" data-pick="${a}">${esc(amountText({ amount: a, amountMax: null, unit: f.unit }))}${ui(a) ? ` · ${ui(a)}` : ''}</button>`).join('')}</div>` : ''}<p class="freq" id="doseUi" aria-live="polite"></p>
+          <div class="grid">${field(`Cantidad (${esc(f.unit || 'unidad')})`, inp('amount', picks.length > 1 ? '' : picks[0] ?? '', 'type="number" step="any" min="0" inputmode="decimal" required'), true)}${field('Hora', inp('time', date === t ? nowTime() : x.it.time || '21:30', 'type="time" required'), true)}</div>
+          <div class="row"><button class="ok">Guardar</button><button type="button" class="ghost" data-close>Cancelar</button></div></form>`, {
+          onOpen: (dl) => { const q = dl.querySelector('[name=amount]'), show = () => { dl.querySelector('#doseUi').innerHTML = q.value && ui(q.value) ? `En el vial: <strong>${esc(ui(q.value))}</strong> (jeringa U-100)` : ''; };
+            $$('[data-pick]', dl).forEach((y) => y.addEventListener('click', () => { q.value = y.dataset.pick; show(); })); q.addEventListener('input', show); show(); },
+          onSubmit: (y) => y });
+        if (res && (await register({ ...ctx, profileId: who }, { plan: x.it.plan, phase: f, date, time: res.time, status: 'realizado', amount: res.amount, label: x.label }))) toast(`Guardado en el perfil de ${x.name}`);
+        return again();
+      }
       if ('ics' in b.dataset) { await calendarDialog(ctx); return again(); }
       if (b.dataset.fin) { const p = plans.find((x) => x.id === b.dataset.fin); await finishDialog(ctx, p, L(p)); return again(); }
       if (b.dataset.quick) { await quickDialog(ctx, date, plans, L); return again(); }
@@ -211,7 +227,7 @@ export async function hoy(view, r, ctx) {
       let notes = '';
       if (d === 'demand' || other || amount == null) {
         // Cantidades de tu plan a un toque, con sus marcas de jeringa si hay vial anotado.
-        const v = it.plan.vial, picks = ph.amountMax != null ? [ph.amount, ph.amountMax] : [], ui = (x) => { const q = v && doseVolume(v, x, ph.unit); return q ? ` · ${uiText(q)}` : ''; };
+        const v = home.plan(it.plan).vial, picks = ph.amountMax != null ? [ph.amount, ph.amountMax] : [], ui = (x) => { const q = v && doseVolume(v, x, ph.unit); return q ? ` · ${uiText(q)}` : ''; };
         const res = await dialog(`<form><h2>${esc(L(it.plan))}</h2><p class="small">Tu plan: <strong>${esc(amountText(ph) || '—')}</strong> · ${esc(ph.frequency)}${ph.note ? ` · ${esc(ph.note)}` : ''}</p>
           ${d === 'demand' ? demandWarnings(it, date, time).map((x) => `<div class="alert aviso">${esc(x)}</div>`).join('') : ''}
           ${picks.length ? `<div class="row">${picks.map((x) => `<button type="button" class="sec" data-pick="${x}">${esc(amountText({ amount: x, amountMax: null, unit: ph.unit }))}${ui(x)}</button>`).join('')}</div>` : ''}
@@ -234,6 +250,21 @@ export async function hoy(view, r, ctx) {
       again();
     } catch (err) { toast('No se guardó: ' + err.message); again(); }
   };
+}
+
+// Lo que le toca ese día a cada una de las otras personas con plan de la misma sustancia: plan propio → [{ name, it, done }].
+async function matesOf(ctx, plans, date) {
+  const m = ctx.model, out = new Map();
+  if (!plans.length) return out;
+  const all = await m.products(), key = (p) => subKey(all.find((x) => x.id === p.productId)?.substance || p.substance);
+  for (const pr of await m.profiles()) {
+    if (pr.id === ctx.profileId) continue;
+    const ag = await m.agenda(pr.id, date), labels = await m.planLabels(await m.list('plans', pr.id));
+    const items = [...ag.slots.filter((s) => s.status !== 'omitted').map((s) => ({ it: s, done: s.status === 'done' ? s.admin : null })),
+      ...ag.weekly.filter((w) => w.today.length || w.count < w.needed).map((w) => ({ it: w, done: w.today[w.today.length - 1] || null })), ...ag.interval.map((x) => ({ it: x, done: x.today[x.today.length - 1] || null }))];
+    for (const p of plans) for (const x of items) if (key(x.it.plan) === key(p)) { if (!out.has(p.id)) out.set(p.id, []); if (!out.get(p.id).some((y) => y.profileId === pr.id)) out.get(p.id).push({ ...x, profileId: pr.id, name: pr.name, label: labels.get(x.it.plan.id) || x.it.plan.name }); }
+  }
+  return out;
 }
 
 // Registra una toma de un plan; si el plan no tiene presentación del catálogo, se pide una vez y se guarda en el plan.

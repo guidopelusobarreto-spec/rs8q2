@@ -263,18 +263,55 @@ test('viales: si una cantidad se repite en otra fase, cuenta la frecuencia de la
   assert.equal(x.sc.kind, 'weekly'); assert.equal(vialUse(30, 2, 'mg', x.sc, 28).n, 4); assert.equal(vialUse(30, 2, 'mg', x.sc, 28).edge, true);
   for (const k of ['5-amino-1mq', 'testagen']) { const h = l.find((y) => y.key === k); assert.equal(bestWater({ ...h, rows: [{ amount: 50, unit: 'mg' }] }, 50), null, k); }
 });
-test('vial compartido: cuánto dura entre dos, se anota en los dos planes y descuenta las tomas de ambos', async () => {
-  const { sharedUse, sharersOf, withShared, vialStatus, nowDose } = await import('../js/vial.js');
-  assert.deepEqual(sharedUse(15, [{ mg: 2, every: 7 }, { mg: 1, every: 7 }], 28), { per: 3, every: 7, n: 5, last: 28, left: 0 });
-  assert.deepEqual(sharedUse(30, [{ mg: 2, every: 7 }, { mg: 1, every: 7 }], 28), { per: 3, every: 7, n: 5, last: 28, left: 15 });
-  assert.equal(sharedUse(15, [{ mg: 2, every: 7 }, { mg: 1, every: 10 }], 28), null);
+const two = async () => {
   const { m, a } = await mk('2026-05-04'); const b = await m.createProfile({ name: 'Eva', sex: 'Mujer' });
-  const f = (x) => [ph(1, null, x, null, 'mg', 'Viernes a las 21:30')], p = await m.addPlan(a.id, { mode: 'continuo', start: '2026-05-01', productId: 'reta15', phases: f(2) }), q = await m.addPlan(b.id, { mode: 'continuo', start: '2026-05-01', productId: 'reta15', phases: f(1) });
-  const ctx = { model: m, store: m.store, profileId: a.id };
-  assert.deepEqual((await sharersOf(ctx, p, '2026-05-04')).map((x) => [x.name, x.plan.id]), [['Eva', q.id]]); assert.deepEqual(nowDose(p, '2026-05-04'), { mg: 2, every: 7, text: '2 mg' });
-  await m.saveVial(a.id, p.id, { mg: 15, ml: 1.5, days: 28, date: '2026-05-01', time: '20:00', shared: [{ profileId: b.id, planId: q.id }] });
-  for (const [pid, pl, x] of [[a.id, p, 2], [b.id, q, 1]]) await m.addAdministration(pid, { planId: pl.id, productId: 'reta15', date: '2026-05-01', time: '21:30', amount: x, unit: 'mg', status: 'realizado' });
-  const pp = (await m.list('plans', a.id))[0], ad = await m.list('administrations', a.id);
-  const s = vialStatus(pp, await withShared(ctx, [pp], ad), '2026-05-02'); assert.deepEqual([s.used, s.left, s.doses], [3, 12, 2]);
-  assert.equal(vialStatus({ ...pp, vial: { ...pp.vial, shared: [] } }, await withShared(ctx, [{ ...pp, vial: { ...pp.vial, shared: [] } }], ad), '2026-05-02').left, 13, 'sin compartir: solo las suyas');
+  const f = (x) => [ph(1, null, x, null, 'mg', 'Viernes a las 21:30')], p = await m.addPlan(a.id, { mode: 'continuo', start: '2026-05-01', productId: 'reta30', phases: f(2) }), q = await m.addPlan(b.id, { mode: 'continuo', start: '2026-05-01', productId: 'reta30', phases: f(1) });
+  const ctx = { model: m, store: m.store, profileId: a.id }, dose = (pid, pl, amount, date) => m.addAdministration(pid, { planId: pl.id, productId: pl.productId, date, time: '21:30', amount, unit: 'mg', status: 'realizado' });
+  return { m, a, b, p, q, ctx, dose, one: async (pid, id) => (await m.list('plans', pid)).find((x) => x.id === id) };
+};
+test('vial compartido por sustancia: vale el último de cualquiera, descuenta las tomas de todos y avisa si no llega para la próxima', async () => {
+  const { sharedUse, sharersOf, homeVials, vialStatus, vialBox } = await import('../js/vial.js'); const { putStock } = await import('../js/stock.js');
+  assert.deepEqual(sharedUse(15, [{ mg: 2, every: 7 }, { mg: 1, every: 7 }], 28), { per: 3, every: 7, n: 5, last: 28, left: 0 });
+  assert.equal(sharedUse(15, [{ mg: 2, every: 7 }, { mg: 1, every: 10 }], 28), null);
+  const { m, a, b, p, q, ctx, dose, one } = await two();
+  assert.deepEqual((await sharersOf(ctx, p, '2026-05-04')).map((x) => [x.name, x.plan.id]), [['Eva', q.id]]);
+  await putStock(ctx, { n: { reta15: 1, reta30: 8 }, share: { retatrutida: true }, set: '2026-05-01' });
+  await m.saveVial(a.id, p.id, { mg: 15, ml: 1.5, days: 28, date: '2026-05-01', time: '20:00' }); // solo lo anota él
+  await dose(a.id, p, 2, '2026-05-01'); await dose(b.id, q, 1, '2026-05-01');
+  const see = async (who, pl, day) => { const c = { ...ctx, profileId: who }, h = await homeVials(c, [await one(who, pl.id)], await m.list('administrations', who), day), e = h.plan(pl); return { e, s: vialStatus(e, h.admins, day), h }; };
+  for (const [who, pl] of [[a.id, p], [b.id, q]]) { const { e, s } = await see(who, pl, '2026-05-02'); assert.deepEqual([e._shared, e._need, s.used, s.left, s.doses], [true, 3, 3, 12, 2]); assert.deepEqual(e._sealed.map((x) => [x.mg, x.n]), [[15, 1], [30, 8]]); }
+  for (const d of ['08', '15', '22']) { await dose(a.id, p, 2, `2026-05-${d}`); await dose(b.id, q, 1.5, `2026-05-${d}`); }
+  const { e, s, h } = await see(a.id, p, '2026-05-23'); assert.equal(s.left, 1.5);
+  assert.match(vialBox(e, p.phases[0], h.admins, '2026-05-23'), /No llega para otra toma/);
+  const eva = await see(b.id, q, '2026-05-23'); assert.match(vialBox(eva.e, q.phases[0], eva.h.admins, '2026-05-23'), /No llega para la próxima vez de todos \(3\u00a0mg\)/);
+  await putStock(ctx, { n: {}, share: { retatrutida: false }, set: '2026-05-01' }); // cada uno el suyo
+  assert.equal((await see(a.id, p, '2026-05-02')).s.left, 7); assert.equal((await see(b.id, q, '2026-05-02')).e.vial, null); assert.equal((await sharersOf(ctx, p, '2026-05-04')).length, 0);
+});
+test('existencias: se descuenta al preparar, se corrige al cambiar los mg, y el enlace trae lo que hay', async () => {
+  const { putStock, getStock, takeVial, parseStockLink, sealedOf } = await import('../js/stock.js'); const { stockLife, vialList } = await import('../js/viales.js');
+  const { m, a, p, ctx } = await two();
+  assert.equal(await takeVial(ctx, 'retatrutida', 15), null, 'sin existencias anotadas no hace nada');
+  await putStock(ctx, { n: { reta15: 2, reta30: 8 }, share: {}, def: true, set: '2026-05-01' });
+  await takeVial(ctx, 'retatrutida', 15); assert.deepEqual((await getStock(ctx)).n, { reta15: 1, reta30: 8 });
+  await takeVial(ctx, 'retatrutida', 30, { back: 15 }); assert.deepEqual((await getStock(ctx)).n, { reta15: 2, reta30: 7 });
+  await takeVial(ctx, 'retatrutida', 30, { back: 30 }); assert.deepEqual((await getStock(ctx)).n, { reta15: 2, reta30: 7 });
+  await takeVial(ctx, 'retatrutida', 99); assert.deepEqual((await getStock(ctx)).n, { reta15: 2, reta30: 7 });
+  assert.deepEqual(sealedOf(await getStock(ctx), await m.products(), 'retatrutida').map((x) => [x.mg, x.n]), [[15, 2], [30, 7]]);
+  assert.deepEqual(parseStockLink({ v: 'reta15.2_reta30.8_malo_x.y', p: 'pt-141_kisspeptin-10' }), { n: { reta15: 2, reta30: 8 }, own: ['pt-141', 'kisspeptin-10'] }); assert.equal(parseStockLink({}), null);
+  const g = (await vialList(ctx)).find((x) => x.key === 'retatrutida'); assert.equal(g.sel.id, 'reta15', 'primero el de menos mg'); assert.equal(g.plan.id, p.id);
+  const u = stockLife(g, 28); assert.deepEqual([u.per, u.every, u.n, u.weeks, u.waste], [3, 7, 45, 45, [{ mg: 30, left: 15 }]]);
+});
+test('agua: si el vial anterior tenía otra escala buena, se repite; y se avisa si cambia', async () => {
+  const { pickWater, ruleText } = await import('../js/vial.js'); const d = [2, 4, 6].map((amount) => ({ amount, unit: 'mg' }));
+  assert.equal(pickWater(30, d).ml, 1.5, 'sin vial anterior'); assert.equal(pickWater(30, d, 10).ml, 3, 'misma escala que 15 mg con 1,5 ml'); assert.equal(pickWater(30, d, 7.5).ml, 1.5, 'esa escala no cae en raya');
+  assert.equal(ruleText(10), '10\u00a0UI = 1\u00a0mg'); assert.equal(ruleText(7.5), '');
+});
+
+test('viales: se abre antes el que menos se desperdicia, y al subir la cantidad cambia; la copia de seguridad guarda el recuento', async () => {
+  const { bestSealed } = await import('../js/vial.js'); const { putStock, getStock } = await import('../js/stock.js');
+  const list = [{ id: 'a', mg: 15, n: 2 }, { id: 'b', mg: 30, n: 8 }], d = (...x) => x.map((mg) => ({ mg, every: 7 }));
+  assert.equal(bestSealed(list, d(2, 1), 28).mg, 15); assert.equal(bestSealed(list, d(4, 2), 28).mg, 30); assert.equal(bestSealed(list, d(6, 4), 28).mg, 30); assert.equal(bestSealed(list, d(20), 28).mg, 30, 'en 15 mg no cabe una toma'); assert.equal(bestSealed([], d(1), 28), null); assert.equal(bestSealed(list, [{ mg: 2, every: null }], 28).mg, 15);
+  const { m, ctx } = await two(); await putStock(ctx, { n: { reta15: 2 }, share: { retatrutida: true }, def: true, set: '2026-05-01' });
+  const copy = JSON.parse(JSON.stringify(await m.exportJSON())), n = new Model(new MemoryStore()); await n.importJSON(copy); assert.deepEqual((await getStock({ store: n.store })).n, { reta15: 2 });
+  await putStock({ store: n.store }, { n: { reta15: 1 }, share: {}, def: true, set: '2026-05-02' }); await n.importJSON(copy); assert.deepEqual((await getStock({ store: n.store })).n, { reta15: 1 }, 'no pisa el de ahora');
 });

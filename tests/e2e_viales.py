@@ -47,6 +47,16 @@ with sync_playwright() as p:
         go('#/viales/tesamorelin'); t = page.locator('.vialc[open]').inner_text(); shot('6_tesa', True)
         ok('tesamorelina: 7 días y temperatura ambiente, no nevera', '7 días' in t and 'temperatura ambiente' in t); page.locator('.vialc[open] .steps summary').click()
         ok('tesamorelina: los pasos no mandan a la nevera', 'nevera (2–8' not in page.locator('.vialc[open]').inner_text())
+        # Existencias: enlace con datos neutros, descuento al preparar y vial compartido
+        go('#/perfiles'); page.click('#new'); D.locator('[name=name]').fill('Eva'); D.locator('[name=sex]').select_option('Mujer'); D.locator('button:has-text("Crear")').click(); page.wait_for_timeout(400); page.select_option('#profileSel', label='Leo'); page.wait_for_timeout(300)
+        go('#/existencias?v=reta15.3_bpc5.4&p=bpc-157'); val = lambda n: page.locator(f'[name="{n}"]').input_value(); shot('9_existencias', True)
+        ok('existencias: el enlace rellena los viales y resta el que ya está abierto', val('n_reta15') == '2' and val('n_bpc5') == '4' and '1 abierto aparte' in page.locator('#stock').inner_text())
+        ok('existencias: compartidas salvo las del enlace', page.locator('[name="s_retatrutida"]').is_checked() and not page.locator('[name="s_bpc-157"]').is_checked())
+        page.locator('.stock', has_text='BPC-157').locator('[data-d="1"]').first.click(); ok('existencias: el botón + suma uno', val('n_bpc5') == '5')
+        for w in (320, 360): page.set_viewport_size({'width': w, 'height': 780}); page.wait_for_timeout(150); ok(f'existencias a {w} px: sin desbordar', not wide())
+        page.locator('button[form=stock]').click(); page.wait_for_timeout(700); ok('existencias: guardadas y a la vista', page.locator('.stocktop').inner_text().startswith('7') and 'Cerrados: 2 de 15' in page.locator('.vialc').first.inner_text().replace('\u00a0', ' '))
+        c = page.locator('.vialc').first; c.locator('summary').first.click(); c.locator('[data-save]').click(); page.wait_for_timeout(300); ok('anotar: «Lo comparto» viene marcado', D.locator('[name=share]').is_checked())
+        D.locator('button:has-text("Guardar")').click(); page.wait_for_timeout(700); ok('anotar: descuenta un vial cerrado', 'Cerrados: 1 de 15' in page.locator('.vialc').first.inner_text().replace('\u00a0', ' '))
         for w in (320, 360):
             page.set_viewport_size({'width': w, 'height': 780}); page.evaluate("document.querySelectorAll('.vialc').forEach((d) => d.open = true)"); page.wait_for_timeout(200)
             ok(f'todo abierto a {w} px: sin desbordar, tablas enteras', not wide() and not tall())

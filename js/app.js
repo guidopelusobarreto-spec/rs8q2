@@ -7,6 +7,7 @@ import * as V2 from './views2.js';
 import * as V3 from './views3.js';
 
 import * as VL from './viales.js';
+import { existencias } from './stock.js';
 import * as H from './hoy.js';
 
 // Barra inferior: 5 pestañas. Cada pestaña agrupa rutas; algunas tienen apartados (fila de chips).
@@ -14,7 +15,7 @@ const I = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const TABS = [
   ['', 'Hoy', I('<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16.5 9"/>'), ['', 'registro']],
   ['calendario', 'Calendario', I('<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'), ['calendario']],
-  ['protocolos', 'Protocolos', I('<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M8.5 10h7M8.5 14h7M8.5 18h4"/>'), ['protocolos', 'planes', 'plan', 'biblioteca', 'ficha', 'texto', 'pct', 'viales']],
+  ['protocolos', 'Protocolos', I('<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M8.5 10h7M8.5 14h7M8.5 18h4"/>'), ['protocolos', 'planes', 'plan', 'biblioteca', 'ficha', 'texto', 'pct', 'viales', 'existencias']],
   ['historial', 'Progreso', I('<path d="M4 19h16"/><path d="M5 15l4-4 3 3 6-7"/>'), ['historial', 'resumen', 'peso', 'habitos', 'informes', 'incidencias', 'avisos']],
   ['mas', 'Más', I('<circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>'), ['mas', 'recordatorios', 'catalogo', 'producto', 'perfiles', 'ajustes', 'acerca']],
 ];
@@ -27,10 +28,10 @@ const ROUTES = {
   '': H.hoy, registro: V1.registro, avisos: V1.panel, historial: V1.historial, catalogo: V1.catalogo, producto: V1.producto, perfiles: V1.perfiles,
   calendario: V2.calendario, planes: V2.planes, plan: V2.planDetalle, pct: V2.pct, recordatorios: V2.recordatorios, peso: V2.peso,
   habitos: V2.habitos, biblioteca: V3.biblioteca, informes: V2.informes, resumen: V2.resumen, incidencias: V2.incidencias, ajustes: V2.ajustes,
-  viales: VL.viales, protocolos: H.protocolos, ficha: H.ficha, texto: H.texto, mas: H.mas, acerca: H.acerca,
+  viales: VL.viales, existencias, protocolos: H.protocolos, ficha: H.ficha, texto: H.texto, mas: H.mas, acerca: H.acerca,
 };
 
-export const APP_VERSION = 'v38 · 1-ene-2027'; // subir junto con CACHE en sw.js
+export const APP_VERSION = 'v39 · 2-ene-2027'; // subir junto con CACHE en sw.js
 export const ctx = { store: null, model: null, profileId: null, ui: null, locked: false, lastActive: Date.now() };
 
 async function loadUI() {
@@ -67,7 +68,7 @@ export async function render() {
   if (lastPath !== r.name + '/' + r.arg) { lastPath = r.name + '/' + r.arg; scrollTo(0, 0); }
   const view = $('#view');
   const fn = ROUTES[r.name] || H.hoy;
-  const needsProfile = !['', 'perfiles', 'catalogo', 'producto', 'ajustes', 'incidencias', 'biblioteca', 'ficha', 'texto', 'mas', 'acerca', 'avisos', 'viales'].includes(r.name);
+  const needsProfile = !['', 'perfiles', 'catalogo', 'producto', 'ajustes', 'incidencias', 'biblioteca', 'ficha', 'texto', 'mas', 'acerca', 'avisos', 'viales', 'existencias'].includes(r.name);
   $('#vialBtn').classList.toggle('on', r.name === 'viales');
   if (needsProfile && !ctx.profileId) {
     view.innerHTML = '<div class="card"><h1>Primero crea un perfil</h1><p>Cada registro pertenece a una persona.</p><a class="btn" href="#/perfiles">Crear perfil</a></div>';

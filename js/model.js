@@ -943,7 +943,10 @@ export class Model {
     must(data && data.app === 'registro-sustancias', 'El archivo no es una copia de esta app');
     if (replace) for (const c of COLLECTIONS) if (c !== 'settings') await this.store.clear(c);
     let n = 0;
-    for (const c of COLLECTIONS) for (const r of data[c] || []) { if (c === 'settings') continue; must(r.id, 'Registro sin identificador'); await this.store.put(c, r); n++; }
+    for (const c of COLLECTIONS) for (const r of data[c] || []) {
+      // De los ajustes solo vuelve el recuento de viales, y nunca encima de uno más reciente (salvo que se sustituya todo).
+      if (c === 'settings' && !(r.id === 'vialStock' && (replace || !(await this.store.get('settings', 'vialStock'))))) continue;
+      must(r.id, 'Registro sin identificador'); await this.store.put(c, r); n++; }
     return n;
   }
   async exportCSV(collection, profileId) {
