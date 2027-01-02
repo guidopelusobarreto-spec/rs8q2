@@ -6,7 +6,7 @@ import { esc, $$, fmtNum, fmtDate } from './ui.js';
 import { todayISO, planEnd, phaseFor } from './model.js';
 import { scheduleFor, parseFrequency, amountText } from './schedule.js';
 import { cleanInline } from './text.js';
-import { doseVolume, vialStatus, vialDialog, vialDays, rankWater, chooseWater, fitOptions, ruleText, vialConc, waterFor, holdFor, subKey, sharersOf, nowDose, sharedUse, homeVials, bestSealed, leftText } from './vial.js';
+import { doseVolume, vialStatus, vialDialog, vialDays, rankWater, chooseWater, fitOptions, ruleText, vialConc, waterFor, holdFor, subKey, sharersOf, nowDose, sharedUse, homeVials, bestSealed, leftLine, earlyAsk, answerEarly } from './vial.js';
 import { getStock, putStock, sealedOf, sealedText } from './stock.js';
 
 export { subKey };
@@ -182,10 +182,10 @@ export async function viales(view, r, ctx) {
   const list = await vialList(ctx), st = await getStock(ctx), all = await ctx.model.products();
   const want = r.arg || '';
   const state = (g) => `${!g.plan ? '' : !g.vs ? '<span class="chip">Sin vial anotado</span>' : g.vs.expired ? '<span class="chip bad">Vial caducado</span>' : `<span class="chip ok">Preparado · hasta el ${esc(fmtDate(g.vs.expires).slice(0, 5))}</span>`}
-      ${(g.vs && !g.vs.expired) || g.sealed?.length ? `<span class="small stockline">${[g.vs && !g.vs.expired ? `Abierto${g.eff._shared ? ', compartido' : ''}: quedan ${leftText(g.eff.vial, g.vs)}` : '', g.sealed?.length ? `Cerrados: ${sealedText(g.sealed)}` : g.sealed && g.vs ? 'No quedan cerrados' : ''].filter(Boolean).join('<br>')}</span>` : ''}`;
+      ${(g.vs && !g.vs.expired) || g.sealed?.length ? `<span class="small stockline">${[g.vs && !g.vs.expired ? `Abierto${g.eff._shared ? ', compartido' : ''}: ${leftLine(g.eff.vial, g.vs)}${g.vs.before.length ? '. <strong>Hay tomas de ese día sin descontar: tócalo</strong>' : ''}` : '', g.sealed?.length ? `Cerrados: ${sealedText(g.sealed)}` : g.sealed && g.vs ? 'No quedan cerrados' : ''].filter(Boolean).join('<br>')}</span>` : ''}`;
   const closed = Object.values(st.n || {}).reduce((a, b) => a + (Number(b) || 0), 0);
   const card = (g) => `<details class="card vialc" data-g="${esc(g.key)}"${want === g.key ? ' open' : ''}><summary><strong>${esc(g.name)}</strong> <span class="small">${g.vials.filter((p) => p.status !== 'mercado' || p.id === g.sel.id).map((p) => fmtNum(p.unitContent)).join(' y ')} mg</span> ${state(g)}</summary>
-      ${g.vials.length > 1 ? `<p class="small" style="margin-bottom:.2rem">¿Cuál es tu vial? Las UI cambian con los mg.</p><div class="row pick">${g.vials.map((p) => `<button type="button" class="slim ${p.id === g.sel.id ? '' : 'sec'}" data-mg="${p.unitContent}" data-pid="${esc(p.id)}">${fmtNum(p.unitContent)} mg</button>`).join('')}</div>` : ''}
+      ${g.vs ? earlyAsk(g.eff, g.vs) : ''}${g.vials.length > 1 ? `<p class="small" style="margin-bottom:.2rem">¿Cuál es tu vial? Las UI cambian con los mg.</p><div class="row pick">${g.vials.map((p) => `<button type="button" class="slim ${p.id === g.sel.id ? '' : 'sec'}" data-mg="${p.unitContent}" data-pid="${esc(p.id)}">${fmtNum(p.unitContent)} mg</button>`).join('')}</div>` : ''}
       <p class="small">${g.from === 'plan' ? `Con las cantidades de tu plan «${esc(g.label)}»${g.now.length ? '. La de ahora, resaltada' : ''}.` : g.from ? 'Con las cantidades de tu protocolo.' : ''}</p>
       <div class="tbl">${table(g, g.sel.unitContent, 0)}</div>
       ${holdFor(g.sel.id)?.noTable ? '' : `<label class="small">Otra cantidad de agua (ml)<input type="number" step="any" min="0" inputmode="decimal" data-ml placeholder="p. ej. 2,5"></label>`}
@@ -214,6 +214,7 @@ export async function viales(view, r, ctx) {
       await putStock(ctx, s); list.forEach((x) => { x.max = s.max; }); if (ml) ml.value = ''; paint();
     });
     $$('[data-mg]', el).forEach((b) => b.addEventListener('click', () => { g.sel = g.vials.find((p) => p.id === b.dataset.pid); $$('[data-mg]', el).forEach((x) => x.classList.toggle('sec', x !== b)); paint(); }));
+    $$('[data-early]', el).forEach((b) => b.addEventListener('click', async () => { b.disabled = true; await answerEarly(ctx, g.plan, b.dataset.early === 'si'); viales(view, { ...r, arg: g.key }, ctx); }));
     el.querySelector('[data-save]')?.addEventListener('click', async () => {
       if (await vialDialog(ctx, g.plan, { preset: { mg: g.sel.unitContent, ml: Number(ml?.value) || bestWater(g, g.sel.unitContent)?.ml || '', days: vialDays(g.sel.id) } })) viales(view, { ...r, arg: g.key }, ctx);
     });

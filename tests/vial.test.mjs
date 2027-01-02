@@ -330,3 +330,19 @@ test('no caben 3 ml: la otra opción, se recuerda por presentación y avisa de l
   const see = async (day) => { const h = await homeVials(ctx, [await one(a.id, p.id)], [], day); return vialBox(h.plan(p), p.phases[0], h.admins, day).replaceAll('\u00a0', ' '); };
   for (const day of ['2026-05-01', '2026-05-15']) assert.match(await see(day), /2 mg eran 20 UI; con este son <strong>10 UI/, 'el aviso dura todo el vial');
 });
+test('vial entero o empezado, y tomas del mismo día anteriores a la hora en que se anotó: se pregunta y se descuentan (o no)', async () => {
+  const { homeVials, vialBox, vialStatus, leftLine, answerEarly } = await import('../js/vial.js'); const { putStock } = await import('../js/stock.js');
+  globalThis.document ??= { querySelector: () => null, createElement: () => ({ classList: { add() {}, remove() {} }, setAttribute() {}, remove() {} }), body: { append() {} } };
+  const { m, a, b, p, q, ctx, dose, one } = await two(), day = '2026-05-02';
+  await putStock(ctx, { n: {}, share: { retatrutida: true }, set: '' });
+  const see = async () => { const h = await homeVials(ctx, [await one(a.id, p.id)], await m.list('administrations', a.id), day), pl = h.plan(p); return { pl, s: vialStatus(pl, h.admins, day), html: vialBox(pl, p.phases[0], h.admins, day).replaceAll('\u00a0', ' ') }; };
+  await dose(a.id, p, 2, '2026-04-30'); await dose(a.id, p, 2, '2026-05-01'); await dose(b.id, q, 1, '2026-05-01');
+  await m.saveVial(a.id, p.id, { mg: 15, ml: 1.5, days: 28, date: '2026-05-01', time: '22:05' });
+  let x = await see(); assert.equal(x.s.left, 15); assert.equal(x.s.before.length, 2, 'la del día anterior no cuenta');
+  assert.match(x.html, /entero, 15 mg<\/strong> \(1,5 ml\), sin tomas registradas/); assert.match(x.html, /hay 2 tomas de antes de la hora del vial \(22:05\): 2 mg a las 21:30 y 1 mg a las 21:30/);
+  await m.setVialStart(a.id, p.id); x = await see(); assert.equal(x.s.left, 15); assert.doesNotMatch(x.html, /data-early/, 'con «No» no se vuelve a preguntar');
+  await m.saveVial(a.id, p.id, { mg: 15, ml: 1.5, days: 28, date: '2026-05-01', time: '22:05' }, { fix: true }); await m.setVialStart(a.id, p.id, (await see()).s.before[0].time);
+  x = await see(); assert.equal(x.s.left, 12); assert.match(x.html, /quedan unos <strong>12 de los 15 mg<\/strong> \(1,2 ml\)/); assert.doesNotMatch(x.html, /data-early/);
+  await assert.rejects(m.setVialStart(a.id, p.id, '99'), /Hora/);
+  assert.match(leftLine({ mg: 15, ml: 1.5 }, { used: 0, left: 15, conc: 10 }), /entero/);
+});

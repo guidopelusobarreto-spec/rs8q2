@@ -496,6 +496,12 @@ export class Model {
     const vial = { mg, ml, days, date: d.date, time: d.time || '', ...(shared.length ? { shared } : {}) };
     return this.updatePlan(profileId, planId, { vial, pastVials: !fix && p.vial ? [p.vial, ...(p.pastVials || [])] : p.pastVials || [] });
   }
+  // Tomas del mismo día anteriores a la hora del vial: o salieron de él (se adelanta la hora) o no (no se vuelve a preguntar).
+  async setVialStart(profileId, planId, time = '') {
+    const p = await this._plan(profileId, planId);
+    must(p.vial, 'Este plan no tiene vial anotado'); must(!time || /^\d{2}:\d{2}$/.test(time), 'Hora no válida');
+    return this.updatePlan(profileId, planId, { vial: { ...p.vial, ...(time ? { time } : { noAsk: true }) } });
+  }
   // Terminar el ciclo en tu último día real (antes o después de lo previsto): el descanso de tu protocolo empieza al día siguiente
   // y, al acabar, la app pregunta si empiezas otro ciclo (como siempre). El plan sigue abierto hasta entonces.
   // Se puede repetir para corregir la fecha. En un plan cerrado cambia también su último día visible.

@@ -3,7 +3,7 @@ import { esc, $, $$, toast, dialog, fmtDate, field, inp } from './ui.js';
 import { todayISO, planEnd, planBaseEnd, diffDays, addDays, planWeek, pausedOn, pausesOf, notesFor, restWindow, restText } from './model.js';
 import { pauseText, pauseDialog, resumeDialog } from './pausas.js';
 import { feelChip, feelDialog, guideBox, startDialog, guideContext, guideHTML, switchDialog, pendingDoses, reviewDialog, quickDialog, calendarDialog, calendarAuto, calendarUntil, calendarPending, openInFossify, syncCalendar, finishDialog } from './ajustes.js';
-import { vialBox, vialDialog, doseVolume, uiText, homeVials, subKey } from './vial.js';
+import { vialBox, vialDialog, answerEarly, doseVolume, uiText, homeVials, subKey } from './vial.js';
 import { MOMENTS, scheduleText, amountText, adherence, totalWeeks, substanceWeek, substanceWeekText, realAmount, doneWhen, demandWarnings } from './schedule.js';
 import { fmtDoc, fichaHTML, splitFichas, cleanInline } from './text.js';
 import { productOptions, exceedFlow } from './views1.js';
@@ -174,13 +174,14 @@ export async function hoy(view, r, ctx) {
   const again = () => hoy(view, r, ctx);
   const slot = (k) => ag.slots.find((s) => s.key === k);
   view.onclick = async (e) => {
-    const b = e.target.closest('button[data-do], button[data-undo], button[data-feel], button[data-quick], button[data-next], button[data-stop], button[data-vial], button[data-mate], button[data-fin], button[data-ics], #pendBtn, #icsMore, #icsOpen');
+    const b = e.target.closest('button[data-do], button[data-undo], button[data-feel], button[data-quick], button[data-next], button[data-stop], button[data-vial], button[data-early], button[data-mate], button[data-fin], button[data-ics], #pendBtn, #icsMore, #icsOpen');
     if (!b) return;
     b.disabled = true;
     try {
       if (b.id === 'icsMore') { const res = await syncCalendar(ctx, { force: true }); if (res?.name) await openInFossify(ctx); return again(); }
       if (b.id === 'icsOpen') { await openInFossify(ctx); return again(); }
       if (b.id === 'pendBtn') { await reviewDialog(ctx, pend, L); return again(); }
+      if (b.dataset.early) { await answerEarly(ctx, plans.find((p) => p.id === b.dataset.p), b.dataset.early === 'si'); return again(); }
       if (b.dataset.vial) { await vialDialog(ctx, plans.find((p) => p.id === b.dataset.vial)); return again(); }
       if (b.dataset.mate) {
         const [planId, who] = b.dataset.mate.split('|'), x = mates.get(planId).find((y) => y.profileId === who), f = x.it.phase, v = home.plan(plans.find((p) => p.id === planId)).vial;

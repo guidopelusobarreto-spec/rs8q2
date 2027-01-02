@@ -3,7 +3,7 @@ import { esc, $, $$, opt, field, inp, toast, dialog, fmtDate, fmtNum, readForm, 
 import { parseImportText, importPlans, parsePhaseLine, phaseText, PLAN_MODES, PCT_STATUS, PCT_UNDEFINED, REVIEW_DAYS, ADMIN_STATUS, FEEL, restWindow, restText, activeDay, dateOfActiveDay, planEnd, planBaseEnd, pausesOf, hasOpenPause, runSiblings, addDays, diffDays, todayISO, weightChange, toISODate } from './model.js';
 import { pauseText, pauseDialog, resumeDialog, removePauseDialog, editPauseDialog } from './pausas.js';
 import { notesList, noteDialog, feelTable, adjustDialog, startDialog, backfillDialog, guideContext, guideHTML, switchDialog, calendarDialog, finishDialog } from './ajustes.js';
-import { vialCard, vialDialog, subKey, homeVials } from './vial.js';
+import { vialCard, vialDialog, answerEarly, subKey, homeVials } from './vial.js';
 import { COLLECTIONS } from './store.js';
 import { WHO_ACTIVITY, EMERGENCY } from './safety.js';
 import { productOptions, alertBox, dehydration, DEHYDRATION_TEXT, ruoBadge } from './views1.js';
@@ -245,6 +245,7 @@ export async function planDetalle(view, r, ctx) {
   const doneOf = () => admins.filter((a) => ['realizado', 'retrasado'].includes(a.status) && belongsTo(a, p)).sort((x, y) => (x.date + (x.time || '')).localeCompare(y.date + (y.time || '')));
   $('#finishBtn')?.addEventListener('click', async () => { if (await finishDialog(ctx, p, labelOf(p))) again(); });
   $$('[data-vial]').forEach((b) => b.addEventListener('click', async () => { if (await vialDialog(ctx, p)) again(); }));
+  $$('[data-early]').forEach((b) => b.addEventListener('click', async () => { b.disabled = true; await answerEarly(ctx, p, b.dataset.early === 'si'); again(); }));
   $('#vialFix')?.addEventListener('click', async () => { if (await vialDialog(ctx, p, { fix: true })) again(); });
   // Cantidades registradas que no eran las reales (p. ej. «Hecho» guardó la del plan y te pusiste otra).
   $('#fixAmtBtn')?.addEventListener('click', async () => {

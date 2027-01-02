@@ -127,10 +127,12 @@ function scaleNote(v, prev, dose) {
 export function vialStatus(plan, admins, today = todayISO()) {
   const v = plan?.vial;
   if (!v) return null;
-  const from = `${v.date}T${v.time || '00:00'}`;
-  const mine = admins.filter((a) => DONE.includes(a.status) && (a.sharedPlan ? a.sharedPlan === plan.id : belongsTo(a, plan)) && `${a.date}T${a.time || '23:59'}` >= from);
+  const from = `${v.date}T${v.time || '00:00'}`, at = (a) => `${a.date}T${a.time || '23:59'}`, old = plan._prev ? `${plan._prev.date}T${plan._prev.time || '00:00'}` : '';
+  const all = admins.filter((a) => DONE.includes(a.status) && (a.sharedPlan ? a.sharedPlan === plan.id : belongsTo(a, plan))), mine = all.filter((a) => at(a) >= from);
+  // Tomas de ese mismo día registradas antes de la hora del vial: quizá salieron de él y se anotó después.
+  const before = v.noAsk ? [] : all.filter((a) => a.date === v.date && at(a) < from && at(a) > old && toMg(a.amount, a.unit)).sort((a, b) => at(a).localeCompare(at(b)));
   const used = mine.reduce((s, a) => s + (toMg(a.amount, a.unit) || 0), 0), exp = vialExpiry(v);
-  return { conc: vialConc(v), expires: exp, expired: today > exp, daysLeft: diffDays(today, exp), doses: mine.length, used: r1(used, 1000), left: r1(Math.max(0, Number(v.mg) - used), 1000) };
+  return { conc: vialConc(v), expires: exp, expired: today > exp, daysLeft: diffDays(today, exp), doses: mine.length, before, used: r1(used, 1000), left: r1(Math.max(0, Number(v.mg) - used), 1000) };
 }
 const n2 = (n) => fmtNum(n, 3);
 export const uiText = (d) => `${fmtNum(d.ui, 1)}\u00a0UI`; // espacio duro: no se parte en dos líneas
@@ -149,11 +151,24 @@ export function vialBox(plan, phase, admins, today = todayISO()) {
     : Number.isFinite(min) && s.left < min - 1e-9 ? `<span class="chip warn">No llega para otra toma</span> ${btn('Preparar otro')}`
       : plan._need && s.left < plan._need - 1e-9 ? `<span class="chip warn">No llega para la próxima vez de todos (${n2(plan._need)}\u00a0mg)</span> ${btn('Preparar otro')}` : '';
   return `${line ? `<p class="freq vial">${line} <span class="small">(jeringa U-100)</span></p>` : ''}${note ? `<p><span class="chip warn">Ojo</span> ${note}</p>` : ''}
-    <p class="freq">Vial del ${esc(fmtDate(v.date).slice(0, 5))}${plan._shared ? ', compartido' : ''}: quedan unos ${leftText(v, s)}${s.expired ? '' : ` · caduca el ${esc(fmtDate(s.expires))}`}</p>
-    ${sealed ? `<p class="freq small">${sealed}</p>` : ''}${warn ? `<p>${warn}</p>` : ''}`;
+    <p class="freq">Vial del ${esc(fmtDate(v.date).slice(0, 5))}${plan._shared ? ', compartido' : ''}: ${leftLine(v, s)}${s.expired ? '' : ` · caduca el ${esc(fmtDate(s.expires))}`}</p>
+    ${earlyAsk(plan, s)}${sealed ? `<p class="freq small">${sealed}</p>` : ''}${warn ? `<p>${warn}</p>` : ''}`;
 }
-// «12 de 15 mg (1,2 ml)»
-export const leftText = (v, s) => `<strong>${n2(s.left)} de ${n2(v.mg)}\u00a0mg</strong> (${n2(r1(s.left / s.conc, 100))}\u00a0ml)`;
+// «quedan 12 de los 15 mg (1,2 ml)», o «entero, 15 mg (1,5 ml)» si aún no se ha descontado nada.
+export const leftLine = (v, s) => (s.used > 0 ? `quedan unos <strong>${n2(s.left)} de los ${n2(v.mg)}\u00a0mg</strong> (${n2(r1(s.left / s.conc, 100))}\u00a0ml)` : `<strong>entero, ${n2(v.mg)}\u00a0mg</strong> (${n2(v.ml)}\u00a0ml), sin tomas registradas`);
+// «¿Salió de este vial?»: tomas de ese día que no se descuentan porque el vial se anotó más tarde.
+export function earlyAsk(plan, s) {
+  const b = s?.before || []; if (!b.length || s.expired) return '';
+  const one = b.length === 1, list = b.map((a) => `${amountText({ amount: Number(a.amount), amountMax: null, unit: a.unit })} a las ${a.time}`).join(' y ');
+  return `<div class="alert warn early"><p>El ${esc(fmtDate(plan.vial.date).slice(0, 5))} ${one ? 'hay una toma' : `hay ${b.length} tomas`} de antes de la hora del vial (${esc(plan.vial.time)}): ${esc(list)}. No se ${one ? 'descuenta' : 'descuentan'}. <strong>¿${one ? 'Salió' : 'Salieron'} de este vial?</strong></p>
+    <div class="row noprint"><button type="button" class="slim" data-early="si" data-p="${plan.id}">Sí, ${one ? 'descontarla' : 'descontarlas'}</button><button type="button" class="sec slim" data-early="no" data-p="${plan.id}">No</button></div></div>`;
+}
+export async function answerEarly(ctx, raw, yes) {
+  const h = await homeVials(ctx, [raw], await ctx.model.list('administrations', ctx.profileId)), plan = h.plan(raw), b = vialStatus(plan, h.admins)?.before || [];
+  if (!b.length) return;
+  for (const o of plan._owners) await ctx.model.setVialStart(o.profileId, o.planId, yes ? b[0].time : '');
+  toast(yes ? 'Descontado de este vial' : 'De acuerdo: no se descuenta');
+}
 
 // Tarjeta del plan.
 export function vialCard(plan, admins, today = todayISO(), vkey = '') {
@@ -163,10 +178,10 @@ export function vialCard(plan, admins, today = todayISO(), vkey = '') {
         <dt>Preparado</dt><dd>${esc(fmtDate(v.date))}${v.time ? ` a las ${esc(v.time)}` : ''}</dd>
         <dt>Caduca</dt><dd>${esc(fmtDate(s.expires))} ${s.expired ? '<span class="chip bad">Caducado</span>' : `(${s.daysLeft === 0 ? 'hoy' : `quedan ${s.daysLeft} ${s.daysLeft === 1 ? 'día' : 'días'}`})`}</dd>
         <dt>Escribe en el vial</dt><dd><strong>${n2(s.conc)} mg/ml · ${esc(fmtDate(v.date).slice(0, 5))} → ${esc(fmtDate(s.expires).slice(0, 5))}</strong></dd>
-        <dt>Queda</dt><dd>unos ${leftText(v, s)} · ${s.doses} ${s.doses === 1 ? 'toma registrada' : 'tomas registradas'} de este vial${plan._shared ? ', entre todos' : ''}</dd>
+        <dt>Contenido</dt><dd>${leftLine(v, s)}${s.used > 0 ? ` · ${s.doses} ${s.doses === 1 ? 'toma registrada' : 'tomas registradas'} de este vial${plan._shared ? ', entre todos' : ''}` : ''}</dd>
         ${plan._sealed ? `<dt>Cerrados</dt><dd>${plan._sealed.length ? plan._sealed.map((x) => `${x.n} de ${fmtNum(x.mg)} mg`).join(' y ') : 'ninguno'}</dd>` : ''}</dl>
       ${rows.length ? `<div class="table-wrap"><table class="vial-table"><thead><tr><th>Cantidad</th><th>Jeringa U-100</th><th>Volumen</th></tr></thead><tbody>${rows.map((x) => `<tr><th scope="row">${esc(amountText({ amount: x.amount, amountMax: null, unit: x.unit }))}</th><td><strong>${uiText(x.vol)}</strong></td><td>${n2(x.vol.ml)} ml</td></tr>`).join('')}</tbody></table></div>` : ''}
-      <p class="small muted">Cálculo con los datos que escribiste. «UI» son las marcas de una jeringa de insulina U-100 (100 marcas = 1 ml).</p>`
+      ${earlyAsk(plan, s)}<p class="small muted">Cálculo con los datos que escribiste. «UI» son las marcas de una jeringa de insulina U-100 (100 marcas = 1 ml).</p>`
     : `<p class="muted">${plan.prep ? `Sin preparar. Tu protocolo: ${n2(plan.prep.mg)} mg con ${n2(plan.prep.ml)} ml de agua bacteriostática, ${plan.prep.days} días en nevera.` : 'Sin datos. Anota los mg del vial y los ml de agua y la app calcula las marcas de la jeringa.'}</p>`}
     ${plan.closed ? '' : `<div class="row noprint"><button class="${v ? 'sec' : 'ok'}" data-vial="${plan.id}">${v ? 'Preparar otro vial' : 'Anotar vial preparado'}</button>${v ? '<button class="ghost" id="vialFix">Corregir este vial</button>' : ''}<a class="btn sec" href="#/viales/${encodeURIComponent(vkey)}">Cómo se prepara</a></div>`}
     ${plan.pastVials?.length ? `<details><summary>Viales anteriores (${plan.pastVials.length})</summary><ul class="small">${plan.pastVials.map((x) => `<li>${esc(fmtDate(x.date))}: ${n2(x.mg)} mg + ${n2(x.ml)} ml</li>`).join('')}</ul></details>` : ''}</div>`;
@@ -217,6 +232,9 @@ export async function vialDialog(ctx, raw, { fix = false, preset = null } = {}) 
       };
       // Al cambiar los mg se vuelve a proponer el agua: con los ml de otro vial las UI saldrían mal.
       dl.querySelector('[name=mg]').addEventListener('change', (e) => { if (!fix && e.target.value !== lastMg) { const b = best(e.target.value); if (b) dl.querySelector('[name=ml]').value = b.ml; } lastMg = e.target.value; calc(); });
+      // Otro día: la hora de ahora no vale. Sin hora, cuentan todas las tomas de ese día.
+      const day = dl.querySelector('[name=date]'), hour = dl.querySelector('[name=time]');
+      if (!fix) day.addEventListener('change', () => { if (day.value !== todayISO() && hour.value === now) hour.value = ''; else if (day.value === todayISO() && !hour.value) hour.value = now; });
       dl.querySelector('form').addEventListener('input', calc); calc();
     },
     onSubmit: async (d) => {
