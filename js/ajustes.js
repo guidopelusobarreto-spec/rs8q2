@@ -337,7 +337,7 @@ export function calendarEvents(plans, labelOf = (p) => p.name || 'plan', today =
         const hhmm = s.time || MOMENTS[s.moment]?.at || (DEFAULT_AT[sl.length] || DEFAULT_AT[1])[s.index] || '09:00';
         const key = `${p.profileId || 'p'}-${d}-${hhmm.slice(0, 2)}`;
         if (!blocks.has(key)) blocks.set(key, { d, items: [] });
-        blocks.get(key).items.push({ hhmm, text: `${labelOf(p)} ${amountText(s.phase) || ''}`.trim() });
+        blocks.get(key).items.push({ hhmm, text: `${labelOf(p)} ${amountText(s.phase).replace(/,/g, '.') || ''}`.trim() });
       }
     }
     const rw = restWindow(p, today);

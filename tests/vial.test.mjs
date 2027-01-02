@@ -315,3 +315,18 @@ test('viales: se abre antes el que menos se desperdicia, y al subir la cantidad 
   const copy = JSON.parse(JSON.stringify(await m.exportJSON())), n = new Model(new MemoryStore()); await n.importJSON(copy); assert.deepEqual((await getStock({ store: n.store })).n, { reta15: 2 });
   await putStock({ store: n.store }, { n: { reta15: 1 }, share: {}, def: true, set: '2026-05-02' }); await n.importJSON(copy); assert.deepEqual((await getStock({ store: n.store })).n, { reta15: 1 }, 'no pisa el de ahora');
 });
+
+test('no caben 3 ml: la otra opción, se recuerda por presentación y avisa de la regla', async () => {
+  const { pickWater, fitOptions, chooseWater, rankWater, homeVials, vialBox } = await import('../js/vial.js'); const { vialList, bestWater } = await import('../js/viales.js'); const { putStock } = await import('../js/stock.js');
+  const d = [1, 2, 2.5, 3, 4, 6].map((amount) => ({ amount, unit: 'mg' })), o = fitOptions(30, d);
+  assert.deepEqual([o.full.ml, o.full.conc, o.low.ml, o.low.conc, o.low.miss], [3, 10, 1.5, 20, 1]); assert.equal(fitOptions(15, d), null, 'en 15 mg no hace falta elegir');
+  assert.equal(pickWater(30, d, null, 2.5).ml, 1.5); assert.equal(pickWater(30, d, 10, 2.5).ml, 1.5, 'aunque el anterior fuera de 10 mg/ml'); assert.ok(rankWater(30, d, 2.5).every((x) => x.ml <= 2.5));
+  // Tras un vial con 1,5 ml (20 mg/ml) se puede volver a 3 ml.
+  const e = d.filter((x) => x.amount !== 2.5); assert.equal(chooseWater(30, e, 20).ml, 1.5); assert.equal(fitOptions(30, e, 20).full.ml, 3); assert.equal(chooseWater(30, e, 20, 3).ml, 3); assert.equal(chooseWater(30, e, 10, 2.5).ml, 1.5);
+  const { m, a, p, ctx, one } = await two(), g = async () => (await vialList(ctx)).find((x) => x.key === 'retatrutida');
+  const now = await g(); now.rows = d; assert.equal(bestWater(now, 30).ml, 3);
+  await putStock(ctx, { n: {}, share: {}, max: { reta30: 2.5 }, set: '' }); const low = await g(); low.rows = d; assert.equal(bestWater(low, 30).ml, 1.5); low.sel = low.vials.find((x) => x.id === 'reta15'); assert.equal(bestWater(low, 15).ml, 1.5);
+  await m.saveVial(a.id, p.id, { mg: 15, ml: 1.5, days: 28, date: '2026-04-20', time: '20:00' }); await m.saveVial(a.id, p.id, { mg: 30, ml: 1.5, days: 28, date: '2026-05-01', time: '20:00' });
+  const see = async (day) => { const h = await homeVials(ctx, [await one(a.id, p.id)], [], day); return vialBox(h.plan(p), p.phases[0], h.admins, day).replaceAll('\u00a0', ' '); };
+  for (const day of ['2026-05-01', '2026-05-15']) assert.match(await see(day), /2 mg eran 20 UI; con este son <strong>10 UI/, 'el aviso dura todo el vial');
+});

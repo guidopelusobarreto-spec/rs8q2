@@ -240,7 +240,8 @@ export function sameReadingTexts(plan, phase) {
 export const realAmount = (a, ph) => (a && a.amount != null && a.amount !== '' ? amountText({ amount: Number(a.amount), amountMax: null, unit: a.unit || ph?.unit || '' }) : '');
 // «Hecho hoy a las…» solo si el día que se mira es hoy.
 export const doneWhen = (viewDate, today) => (viewDate === today ? 'hoy ' : '');
-export const amountText = (f) => (f?.amount == null ? '' : `${f.amount}${f.amountMax != null ? '–' + f.amountMax : ''} ${f.unit || ''}`.trim());
+const comma = (n) => String(n).replace('.', ',');
+export const amountText = (f) => (f?.amount == null ? '' : `${comma(f.amount)}${f.amountMax != null ? '–' + comma(f.amountMax) : ''} ${f.unit || ''}`.trim());
 
 // Semanas totales de un plan (para «semana X de N»).
 export function totalWeeks(plan) {

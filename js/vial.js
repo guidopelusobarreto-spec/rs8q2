@@ -32,16 +32,27 @@ export function waterFor(mg, doses, ml) {
   if (!(mg > 0) || !(ml > 0) || !ui.length) return null;
   const off = (u) => Math.abs(u - Math.round(u)), max = Math.max(...ui), min = Math.min(...ui), exact = ui.every((u) => off(u) < 1e-6), even = exact && ui.every((u) => Math.round(u) % 2 === 0);
   const cost = Math.max(...ui.map((u) => (0.5 + off(u)) / u)) + (max > 50 ? (max - 50) * 0.0005 : 0) + (ml > 2.5 ? 0.03 : 0) + (even ? 0 : 0.005) + ml * 0.001;
-  return { ml, conc: mg / ml, exact, even, fits: max <= 100, min, max, cost };
+  return { ml, conc: mg / ml, exact, even, miss: ui.filter((u) => off(u) >= 1e-6).length, fits: max <= 100, min, max, cost };
 }
-export const rankWater = (mg, doses) => WATER_STEPS.map((ml) => waterFor(mg, doses, ml)).filter(Boolean)
-  .sort((a, b) => Number(b.exact && b.fits) - Number(a.exact && a.fits) || Number(b.fits) - Number(a.fits) || a.cost - b.cost);
+// max: lo más que cabe en el vial (2,5 si en los tuyos no entran 3 ml).
+export const rankWater = (mg, doses, max = 3) => WATER_STEPS.filter((ml) => ml <= max).map((ml) => waterFor(mg, doses, ml)).filter(Boolean)
+  .sort((a, b) => Number(b.exact && b.fits) - Number(a.exact && a.fits) || Number(b.fits) - Number(a.fits) || a.miss - b.miss || a.cost - b.cost);
 // La propuesta. Si el vial anterior de esa sustancia tenía otra concentración «buena», se repite: así las mismas UI siguen siendo los
 // mismos mg y nadie se pone el doble o la mitad por costumbre.
 const sameConc = (a, b) => Math.abs(a - b) < 1e-6;
-export function pickWater(mg, doses, prevConc = null) {
-  const rank = rankWater(mg, doses);
+export function pickWater(mg, doses, prevConc = null, max = 3) {
+  const rank = rankWater(mg, doses, max);
   return (prevConc && rank.find((x) => x.exact && x.fits && sameConc(x.conc, prevConc))) || rank[0] || null;
+}
+// Si lo mejor son 3 ml, las dos opciones: llenarlo, o la que mejor sale con menos agua porque no caben.
+export function fitOptions(mg, doses, prevConc = null) {
+  const same = pickWater(mg, doses, prevConc), full = same?.ml > 2.5 ? same : pickWater(mg, doses), low = full?.ml > 2.5 ? pickWater(mg, doses, prevConc, 2.5) : null;
+  return low?.fits ? { full, low } : null;
+}
+// El agua que toca: lo elegido en «¿Caben 3 ml?» (max 3 o 2,5) manda sobre repetir la concentración del vial anterior.
+export function chooseWater(mg, doses, prevConc = null, max = null) {
+  const o = max ? fitOptions(mg, doses, prevConc) : null;
+  return o ? (max > 2.5 ? o.full : o.low) : pickWater(mg, doses, prevConc, max || 3);
 }
 // «10 UI = 1 mg», si sale un número entero.
 export const ruleText = (conc) => { const u = 100 / conc; return Math.abs(u - Math.round(u)) < 1e-6 && u >= 1 ? `${Math.round(u)}\u00a0UI = 1\u00a0mg` : ''; };
@@ -133,7 +144,7 @@ export function vialBox(plan, phase, admins, today = todayISO()) {
   const btn = (t) => `<button class="link" data-vial="${plan.id}">${t}</button>`, sealed = sealedLine(plan._sealed);
   if (!plan.vial) return plan.prep || plan._sealed?.length ? `<p class="freq vial">Vial sin preparar. ${btn('Anotar que lo preparo')}</p>${sealed ? `<p class="freq small">${sealed}</p>` : ''}` : '';
   const v = plan.vial, s = vialStatus(plan, admins, today), line = doseLine(v, [phase]), ds = phaseDoses(v, [phase]);
-  const min = Math.min(...ds.map((x) => x.vol.mg)), note = diffDays(v.date, today) < 7 ? scaleNote(v, plan._prev, ds[0]) : '';
+  const min = Math.min(...ds.map((x) => x.vol.mg)), note = s.expired ? '' : scaleNote(v, plan._prev, ds[0]);
   const warn = s.expired ? `<span class="chip bad">Vial caducado el ${esc(fmtDate(s.expires))}</span> ${btn('Preparar otro')}`
     : Number.isFinite(min) && s.left < min - 1e-9 ? `<span class="chip warn">No llega para otra toma</span> ${btn('Preparar otro')}`
       : plan._need && s.left < plan._need - 1e-9 ? `<span class="chip warn">No llega para la próxima vez de todos (${n2(plan._need)}\u00a0mg)</span> ${btn('Preparar otro')}` : '';
@@ -167,7 +178,9 @@ export async function vialDialog(ctx, raw, { fix = false, preset = null } = {}) 
   const plan = (await homeVials(ctx, [raw], await m.list('administrations', ctx.profileId))).plan(raw), cur = fix ? plan.vial : null, prev = fix ? plan._prev : plan.vial;
   const people = (await m.profiles()).filter((p) => p.id !== ctx.profileId), others = await sharersOf(ctx, raw), hold = holdFor(raw.productId);
   const doses = [...amountsOf(raw.phases || []), ...others.flatMap((o) => amountsOf(o.plan.phases || []))], now1 = amountsOf([phaseFor(raw, todayISO())].filter((f) => f && !f.none))[0] || doses[0];
-  const best = (mg) => (hold ? null : pickWater(Number(mg), doses, vialConc(prev)));
+  // «No caben 3 ml» se recuerda por presentación (los viales de una misma caja son iguales).
+  const same = (await m.products()).filter((p) => /vial/i.test(p.form || '') && subKey(p.substance) === key), idOf = (mg) => same.find((p) => Number(p.unitContent) === Number(mg))?.id || '';
+  const best = (mg) => (hold ? null : chooseWater(Number(mg), doses, vialConc(prev), st.max?.[idOf(mg)])), fit = (mg) => (hold ? null : fitOptions(Number(mg), doses, vialConc(prev)));
   // Sin datos propios: el vial cerrado que menos se desperdicia con lo de ahora.
   const first = bestSealed(plan._sealed, plan._doses, vialDays(raw.productId))?.mg, base = { ...(cur || preset || (raw.prep && { ...raw.prep }) || { mg: first ?? plan.vial?.mg ?? product?.unitContent ?? '', days: vialDays(raw.productId) }) };
   if (!(Number(base.ml) > 0) && Number(base.mg) > 0) base.ml = best(base.mg)?.ml ?? '';
@@ -196,6 +209,11 @@ export async function vialDialog(ctx, raw, { fix = false, preset = null } = {}) 
           dl.querySelector('#vialCalc').insertAdjacentHTML('beforeend', `<p>Con <strong>${n2(b.ml)} ml</strong> todas las cantidades caen en una raya entera${prev && sameConc(b.conc, vialConc(prev)) ? ' y la escala es la misma que en el vial anterior' : ''}. <button type="button" class="sec slim" id="useMl">Usar ${n2(b.ml)} ml</button></p>`);
           dl.querySelector('#useMl').addEventListener('click', () => { dl.querySelector('[name=ml]').value = b.ml; calc(); });
         }
+        const o = fit(v.mg), swap = o && (Number(v.ml) === o.full.ml ? o.low : Number(v.ml) === o.low.ml ? o.full : null);
+        if (swap) {
+          dl.querySelector('#vialCalc').insertAdjacentHTML('beforeend', `<p>¿${swap === o.low ? 'No' : 'Sí'} caben ${n2(o.full.ml)} ml? <button type="button" class="sec slim" id="swapMl">Usar ${n2(swap.ml)} ml</button></p>`);
+          dl.querySelector('#swapMl').addEventListener('click', () => { dl.querySelector('[name=ml]').value = swap.ml; calc(); });
+        }
       };
       // Al cambiar los mg se vuelve a proponer el agua: con los ml de otro vial las UI saldrían mal.
       dl.querySelector('[name=mg]').addEventListener('change', (e) => { if (!fix && e.target.value !== lastMg) { const b = best(e.target.value); if (b) dl.querySelector('[name=ml]').value = b.ml; } lastMg = e.target.value; calc(); });
@@ -203,7 +221,9 @@ export async function vialDialog(ctx, raw, { fix = false, preset = null } = {}) 
     },
     onSubmit: async (d) => {
       const share = people.length ? !!d.share : null;
-      if (share != null && st.share?.[key] !== share) await ctx.store.put('settings', { n: {}, def: null, set: '', ...st, id: 'vialStock', share: { ...st.share, [key]: share } });
+      const o = fit(d.mg), pid = idOf(d.mg), max = { ...st.max };
+      if (o && pid && Number(d.ml) === o.low.ml) max[pid] = 2.5; else if (o && pid && Number(d.ml) === o.full.ml) max[pid] = 3;
+      if ((share != null && st.share?.[key] !== share) || max[pid] !== st.max?.[pid]) await ctx.store.put('settings', { n: {}, def: null, set: '', ...st, id: 'vialStock', max, share: share == null ? { ...st.share } : { ...st.share, [key]: share } });
       if (fix) for (const o of plan._owners) await m.saveVial(o.profileId, o.planId, d, { fix: true }); // el mismo vial puede estar anotado en los dos planes
       else await m.saveVial(ctx.profileId, raw.id, d);
       const { takeVial } = await import('./stock.js');

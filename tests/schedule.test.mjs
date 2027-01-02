@@ -62,7 +62,7 @@ test('tarjeta hecha: cantidad real y «hoy» solo si se mira hoy', async () => {
   const ph = { amount: 1, amountMax: 2, unit: 'mg' };
   assert.equal(amountText(ph), '1–2 mg');
   assert.equal(realAmount({ amount: 1, unit: 'mg' }, ph), '1 mg');
-  assert.equal(realAmount({ amount: '1.5' }, ph), '1.5 mg', 'sin unidad: la del plan');
+  assert.equal(realAmount({ amount: '1.5' }, ph), '1,5 mg', 'sin unidad: la del plan');
   assert.equal(realAmount({ amount: null }, ph), '');
   assert.equal(doneWhen('2026-09-18', '2026-11-18'), '');
   assert.equal(doneWhen('2026-11-18', '2026-11-18'), 'hoy ');
@@ -76,4 +76,10 @@ test('corregir frecuencia: las fases siguientes que se leen igual se corrigen ju
   assert.deepEqual(sameReadingTexts(plan, plan.phases[0]), ['1 vez por semana (subcutánea)', '1 vez por semana']);
   assert.deepEqual(sameReadingTexts(plan, plan.phases[1]), ['1 vez por semana'], 'las anteriores no se tocan');
   assert.deepEqual(sameReadingTexts(plan, plan.phases[3]), ['1 inyección cada 10 a 14 días']);
+});
+test('coma decimal en pantalla, pero el calendario conserva el texto con punto (no obliga a reenviar lo ya enviado)', async () => {
+  const { calendarEvents } = await import('../js/ajustes.js'); const { amountText } = await import('../js/schedule.js');
+  const p = { id: 'x1', profileId: 'p', name: 'Muestra', substance: 'Muestra', mode: 'continuo', status: 'activo', start: '2026-05-01', phases: [{ fromWeek: 1, toWeek: null, amount: 1.25, amountMax: null, unit: 'mg', frequency: 'Cada día a las 09:00' }] };
+  assert.equal(amountText(p.phases[0]), '1,25 mg'); assert.equal(amountText({ amount: 1.75, amountMax: 2, unit: 'mg' }), '1,75–2 mg');
+  const ev = JSON.stringify(calendarEvents([p], () => 'Muestra', '2026-05-04')); assert.match(ev, /1\.25 mg/); assert.doesNotMatch(ev, /1,25 mg/);
 });

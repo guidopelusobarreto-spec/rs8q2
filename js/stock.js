@@ -1,11 +1,11 @@
 // Existencias de la casa: viales cerrados por producto y qué sustancias se comparten entre las personas de la app.
-// settings/vialStock = { n: { productId: cerrados }, share: { sustancia: sí/no }, def: sí/no para las demás, set: fecha }.
+// settings/vialStock = { n: { productId: cerrados }, share: { sustancia: sí/no }, max: { productId: ml que caben, 3 o 2,5 }, def: sí/no para las demás, set: fecha }.
 import { esc, $, $$, toast, fmtDate, fmtNum } from './ui.js';
 import { todayISO } from './model.js';
 import { subKey, homeVials } from './vial.js';
 
 const isVial = (p) => /vial/i.test(p.form || '') && Number(p.unitContent) > 0;
-export async function getStock(ctx) { return { id: 'vialStock', n: {}, share: {}, def: null, set: '', ...((await ctx.store.get('settings', 'vialStock')) || {}) }; }
+export async function getStock(ctx) { return { id: 'vialStock', n: {}, share: {}, max: {}, def: null, set: '', ...((await ctx.store.get('settings', 'vialStock')) || {}) }; }
 export const putStock = (ctx, st) => ctx.store.put('settings', { ...st, id: 'vialStock' });
 // Cerrados de una sustancia: [{ id, mg, n }], de menos a más mg.
 export const sealedOf = (st, products, key) => products.filter((p) => isVial(p) && subKey(p.substance) === key && st.n[p.id] > 0)

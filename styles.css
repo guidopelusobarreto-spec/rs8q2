@@ -268,3 +268,5 @@ select.who { min-width: 0; } #vialBtn { flex: none; }
 .stock h2 { margin: 0 0 .3rem; font-size: 1.1rem; } .stockrow { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin: .35rem 0; }
 .stocktop .btn { white-space: nowrap; flex: none; } .stockrow { flex-wrap: wrap; } .stockrow > span:first-child { flex: 1 1 4rem; min-width: 0; } .stockrow > span:first-child .small { display: block; }
 .stockrow .step { display: flex; align-items: center; gap: .3rem; flex: none; } .stockrow input { width: 3.6rem; text-align: center; padding: .4rem .2rem; margin: 0; } .stockrow .step button { min-width: 2.6rem; }
+.reco .fit { gap: .5rem; margin: .2rem 0 .5rem; }
+.stocktop { flex-wrap: wrap; } .stocktop p { flex: 1 1 11rem; }

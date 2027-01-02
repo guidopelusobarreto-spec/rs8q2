@@ -6,8 +6,8 @@ import { esc, $$, fmtNum, fmtDate } from './ui.js';
 import { todayISO, planEnd, phaseFor } from './model.js';
 import { scheduleFor, parseFrequency, amountText } from './schedule.js';
 import { cleanInline } from './text.js';
-import { doseVolume, vialStatus, vialDialog, vialDays, rankWater, pickWater, ruleText, vialConc, waterFor, holdFor, subKey, sharersOf, nowDose, sharedUse, homeVials, bestSealed, leftText } from './vial.js';
-import { getStock, sealedOf, sealedText } from './stock.js';
+import { doseVolume, vialStatus, vialDialog, vialDays, rankWater, chooseWater, fitOptions, ruleText, vialConc, waterFor, holdFor, subKey, sharersOf, nowDose, sharedUse, homeVials, bestSealed, leftText } from './vial.js';
+import { getStock, putStock, sealedOf, sealedText } from './stock.js';
 
 export { subKey };
 const isVial = (p) => /vial/i.test(p.form || '') && Number(p.unitContent) > 0;
@@ -79,7 +79,7 @@ export async function vialList(ctx) {
     const own = g.vials.find((p) => p.id === open?.productId), next = bestSealed(sealed, eff?._doses, vialDays(own?.id || g.vials[0].id)),
       // El vial abierto; si no hay (o ya no sirve), el cerrado que menos se desperdicia con lo de ahora.
       inUse = vs && !vs.expired && vs.left > 0 ? g.vials.find((p) => Number(p.unitContent) === Number(eff.vial.mg)) : null, pick = inUse || g.vials.find((p) => p.id === next?.id) || own;
-    out.push({ ...g, vials: g.vials.sort((a, b) => a.unitContent - b.unitContent), sel: pick || g.vials.find((p) => p.status !== 'mercado') || g.vials[0], plan: open, eff, vs, sealed, others, label: open ? labels.get(open.id) : '', from, rows,
+    out.push({ ...g, vials: g.vials.sort((a, b) => a.unitContent - b.unitContent), sel: pick || g.vials.find((p) => p.status !== 'mercado') || g.vials[0], plan: open, eff, vs, sealed, max: st.max || {}, others, label: open ? labels.get(open.id) : '', from, rows,
       now: cur && !cur.none ? [cur.amount, cur.amountMax].filter((x) => x != null).map(Number) : [], ficha: sub?.key || '', mine, topical: /t[oó]pic/i.test(phases[0]?.frequency || '') });
   }
   return out.sort((a, b) => Number(!!b.plan) - Number(!!a.plan) || a.name.localeCompare(b.name, 'es'));
@@ -89,7 +89,8 @@ const amt = (x) => esc(amountText({ amount: x.amount, amountMax: null, unit: x.u
 const ml1 = (n) => `${fmtNum(n, 2)}\u00a0ml`;
 // Cantidades que tienen que caer en raya: las de la persona y las de quien pueda compartir el vial.
 const allDoses = (g) => [...g.rows, ...g.others.flatMap((o) => (o.plan.phases || []).flatMap((f) => [f.amount, f.amountMax].filter((x) => x != null && x !== '').map((x) => ({ amount: Number(x), unit: f.unit }))))];
-export const bestWater = (g, mg) => (g.topical || holdFor(g.sel.id) ? null : pickWater(mg, allDoses(g), vialConc(g.eff?.vial)));
+const maxOf = (g) => g.max?.[g.sel.id];
+export const bestWater = (g, mg) => (g.topical || holdFor(g.sel.id) ? null : chooseWater(mg, allDoses(g), vialConc(g.eff?.vial), maxOf(g)));
 const uiOf = (mg, ml, d) => doseVolume({ mg, ml }, d.amount, d.unit)?.ui;
 // Recuadro con el agua propuesta y el porqué.
 function reco(g, mg) {
@@ -97,18 +98,22 @@ function reco(g, mg) {
   if (hold) return `<div class="alert warn"><p>${hold.html}</p></div>`;
   const b = bestWater(g, mg);
   if (!b || !b.fits) return '';
-  const rank = rankWater(mg, allDoses(g)), list = g.rows.filter((x) => uiOf(mg, b.ml, x));
-  const alt = b.even ? null : rank.find((x) => x.even && x.fits), full = b.ml > 2.5 ? rank.find((x) => x.ml <= 2.5) : null;
+  const rank = rankWater(mg, allDoses(g), maxOf(g) || 3), list = g.rows.filter((x) => uiOf(mg, b.ml, x));
+  const alt = b.even ? null : rank.find((x) => x.even && x.fits), fit = fitOptions(mg, allDoses(g), vialConc(g.eff?.vial)), low = fit && b.ml === fit.low.ml, rule = ruleText(b.conc);
+  // Cantidades que con esta agua quedan entre dos rayas.
+  const between = [...new Map(allDoses(g).filter((d) => doseVolume({ mg, ml: 1 }, d.amount, d.unit) && !waterFor(mg, [d], b.ml).exact).map((d) => [amt(d), uiOf(mg, b.ml, d)])).entries()];
   const odd = list.find((x) => { const u = uiOf(mg, b.ml, x); return Number.isInteger(u) && u % 2; });
   return `<div class="reco"><p class="small">Agua para que tus cantidades caigan en una raya</p>
     <p class="big"><strong>${ml1(b.ml)}</strong> <span>→ ${fmtNum(b.conc, 2)}\u00a0mg/ml</span></p>
-    ${ruleText(b.conc) ? `<p>Regla: <strong>${ruleText(b.conc)}</strong></p>` : ''}
+    ${rule ? `<p>Regla: <strong>${rule}</strong></p>` : ''}
+    ${fit ? `<p class="small">¿Caben ${ml1(fit.full.ml)} en tu vial?</p><div class="row fit">${[[fit.full, 'Sí'], [fit.low, 'No']].map(([x, t]) => `<button type="button" class="slim ${x.ml === b.ml ? '' : 'sec'}" data-fit="${x.ml}" aria-pressed="${x.ml === b.ml}">${t}: ${ml1(x.ml)}</button>`).join('')}</div>${!low && fit.full.ml === fit.low.ml * 2 ? `<p class="small muted">Si dudas, pon primero ${ml1(fit.low.ml)}. Si queda hueco, añade otros ${fmtNum(fit.low.ml, 2)}; si no, toca «No».</p>` : ''}` : ''}
+    ${low && rule && ruleText(fit.full.conc) && !(Math.abs(fit.full.conc - b.conc) < 1e-6) ? `<div class="alert warn"><p><strong>Con este vial, ${rule}.</strong> Con las marcas de ${ruleText(fit.full.conc)} saldría ${Math.abs(b.conc / fit.full.conc - 2) < 1e-6 ? '<strong>el doble</strong>' : 'más'} de lo que toca. Escríbelo en el vial.</p></div><p class="small">Queda más concentrado: si no se disuelve del todo o queda turbio, no lo uses.</p>` : ''}
     <ul class="plain">${list.map((x) => `<li${g.now.includes(x.amount) ? ' class="now"' : ''}>${amt(x)} = <strong>${fmtNum(uiOf(mg, b.ml, x), 1)}\u00a0UI</strong></li>`).join('')}</ul>
     ${g.others.map((o) => { const d = nowDose(o.plan), u = d && uiOf(mg, b.ml, { amount: d.mg, unit: 'mg' }); return u ? `<p class="small">Para ${esc(o.name)}: ${esc(d.text)} = <strong>${fmtNum(u, 1)}\u00a0UI</strong>.</p>` : ''; }).join('')}
-    ${b.exact ? '' : '<p class="small">Con este vial no hay un agua que las deje todas enteras: esta es la que menos error da.</p>'}
+    ${b.exact || fit?.full.exact ? '' : '<p class="small">Con este vial no hay un agua que las deje todas enteras: esta es la que menos error da.</p>'}
+    ${between.length ? `<p class="small">Entre dos rayas: ${between.map(([a, u]) => `${a} = ${fmtNum(u, 1)}\u00a0UI`).join(', ')}.${between.every(([, u]) => Math.abs((u % 1) - 0.5) < 1e-6) ? ' Hay jeringas de 0,3 ml con medias unidades.' : ''}</p>` : ''}
     ${b.min < 5 ? '<p class="small"><span class="chip warn">Menos de 5 UI: difícil de medir bien</span></p>' : ''}
-    ${odd ? `<p class="small">${fmtNum(uiOf(mg, b.ml, odd))} es impar: usa una jeringa de 0,3 o 0,5 ml, que va de 1 en 1. Las de 1 ml suelen ir de 2 en 2.${alt ? ` Si solo tienes de 1 ml, con ${ml1(alt.ml)}${alt.ml > 2.5 ? ', si caben,' : ''} sale par (${amt(odd)} = ${fmtNum(uiOf(mg, alt.ml, odd), 1)}\u00a0UI).` : ''}</p>` : ''}
-    ${full ? `<p class="small">3\u00a0ml deja casi lleno un vial normal: comprueba que caben. Si no, ${ml1(full.ml)}${ruleText(full.conc) && ruleText(full.conc) !== ruleText(b.conc) ? `, pero <strong>cambia la regla</strong>: ${ruleText(full.conc)}` : ''}.</p>` : ''}</div>`;
+    ${odd ? `<p class="small">${fmtNum(uiOf(mg, b.ml, odd))} es impar: usa una jeringa de 0,3 o 0,5 ml, que va de 1 en 1. Las de 1 ml suelen ir de 2 en 2.${alt ? ` Si solo tienes de 1 ml, con ${ml1(alt.ml)}${alt.ml > 2.5 ? ', si caben,' : ''} sale par (${amt(odd)} = ${fmtNum(uiOf(mg, alt.ml, odd), 1)}\u00a0UI).` : ''}</p>` : ''}</div>`;
 }
 // Lo que dura el vial entre varias personas que se ponen la dosis el mismo día.
 function shareLine(g, mg, days) {
@@ -142,7 +147,7 @@ function table(g, mg, extra) {
   if (!g.rows.length) return '<p class="muted">Tu protocolo no tiene cantidades en mg o mcg para esta persona.</p>';
   const hold = holdFor(g.sel.id), days = vialDays(g.sel.id);
   if (hold?.noTable) return reco(g, mg);
-  const rank = g.topical ? [] : rankWater(mg, allDoses(g)), best = bestWater(g, mg);
+  const rank = g.topical ? [] : rankWater(mg, allDoses(g), maxOf(g) || 3), best = bestWater(g, mg);
   const waters = [...new Set([...columnsOf(rank), ...(extra > 0 ? [extra] : [])])].sort((a, b) => a - b);
   let small = false, big = false, off = false;
   const cell = (x, ml) => {
@@ -201,6 +206,13 @@ export async function viales(view, r, ctx) {
     const g = list.find((x) => x.key === el.dataset.g), ml = el.querySelector('[data-ml]');
     const paint = () => { el.querySelector('.tbl').innerHTML = table(g, g.sel.unitContent, Number(ml?.value)); };
     ml?.addEventListener('input', paint);
+    // «¿Caben 3 ml?»: se recuerda para todos los viales de esa presentación.
+    el.querySelector('.tbl').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-fit]'); if (!b) return;
+      const s = await getStock(ctx); s.max = { ...s.max };
+      s.max[g.sel.id] = Number(b.dataset.fit) > 2.5 ? 3 : 2.5;
+      await putStock(ctx, s); list.forEach((x) => { x.max = s.max; }); if (ml) ml.value = ''; paint();
+    });
     $$('[data-mg]', el).forEach((b) => b.addEventListener('click', () => { g.sel = g.vials.find((p) => p.id === b.dataset.pid); $$('[data-mg]', el).forEach((x) => x.classList.toggle('sec', x !== b)); paint(); }));
     el.querySelector('[data-save]')?.addEventListener('click', async () => {
       if (await vialDialog(ctx, g.plan, { preset: { mg: g.sel.unitContent, ml: Number(ml?.value) || bestWater(g, g.sel.unitContent)?.ml || '', days: vialDays(g.sel.id) } })) viales(view, { ...r, arg: g.key }, ctx);

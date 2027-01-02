@@ -511,7 +511,7 @@ with sync_playwright() as p:
     go(page, '#/'); page.wait_for_selector('.dose .name:has-text("Proteína de suero")'); page.wait_for_timeout(300)
     rt = page.locator('.dose', has=page.locator('.name', has_text='Retatrutida'))
     rtt = ' || '.join(x.inner_text() for x in rt.all())
-    ok('cambiar: Retatrutida con la fase de la semana 5 y su ficha 25' + ('' if '2.5 mg' in rtt else f' [{rtt[:400]}]'), '2.5 mg' in rtt and '25. Retatrutida — Ciclo Largo de Lipólisis (Mujeres)' in rtt)
+    ok('cambiar: Retatrutida con la fase de la semana 5 y su ficha 25' + ('' if '2,5 mg' in rtt else f' [{rtt[:400]}]'), '2,5 mg' in rtt and '25. Retatrutida — Ciclo Largo de Lipólisis (Mujeres)' in rtt)
     wh = page.locator('.dose', has=page.locator('.name', has_text='Proteína de suero'))
     ok('whey: 1 toma obligatoria (hasta 2) y su guía', wh.count() == 1 and 'hasta 2' in wh.inner_text() and '26. Batidos de Proteína de Suero' in wh.inner_text())
     ok('suero casero y magnesio a las 17:00', page.locator('.dose', has=page.locator('.name', has_text='Suero casero')).count() == 1 and page.locator('.dose', has=page.locator('.name', has_text='Citrato de magnesio')).count() == 1)

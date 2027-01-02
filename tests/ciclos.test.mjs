@@ -241,8 +241,8 @@ test('biblioteca v7: dermastamp semanal los lunes por la noche desde el 30-11, u
   assert.equal(slotsOn(p, '2026-11-30').length, 1, 'lunes 30-11: primera sesión');
   assert.equal(slotsOn(p, '2026-12-01').length, 0, 'martes: nada');
   assert.equal(slotsOn(p, '2026-12-07').length, 1);
-  assert.equal(amountText(slotsOn(p, '2026-12-14')[0].phase), '0.75 mm', 'sesión 3');
-  assert.equal(amountText(slotsOn(p, '2026-12-21')[0].phase), '0.75–1 mm', 'desde la sesión 4');
+  assert.equal(amountText(slotsOn(p, '2026-12-14')[0].phase), '0,75 mm', 'sesión 3');
+  assert.equal(amountText(slotsOn(p, '2026-12-21')[0].phase), '0,75–1 mm', 'desde la sesión 4');
   const ev = calendarEvents([p], () => 'Dermastamp', '2026-12-01');
   assert.ok(ev.length >= 4 && ev.every((e) => e.start.getDay() === 1 && e.start.toTimeString().startsWith('21:00')));
   const f = protocolFicha(await m.libraryInfo(), p, 'hombre');
