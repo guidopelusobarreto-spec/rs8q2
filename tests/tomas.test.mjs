@@ -21,22 +21,22 @@ test('tomas que quedan: por fechas, para todos los que comparten, y para qué d�
   assert.deepEqual(t.rounds.map((r) => [r.date, r.left]), [['2026-05-08', 8.5], ['2026-05-15', 5.5], ['2026-05-22', 2.5]], 'con 2 + 1 mg por semana');
   await m.setDoseStep(a.id, p.id, '2026-05-08', 2.5); await m.setDoseStep(b.id, q.id, '2026-05-08', 2);
   ({ s, t, plan } = await left()); assert.deepEqual(t.rounds.map((r) => [r.date, r.left]), [['2026-05-08', 7], ['2026-05-15', 2.5]]); assert.deepEqual([t.miss.date, t.miss.need], ['2026-05-22', 4.5]);
-  assert.equal(tomasShort(t), '2 tomas de cada uno');
-  const html = nb(tomasList(t, plan.vial)); assert.match(html, /<strong>08\/05<\/strong>: tú 2,5 mg \(25 UI\) y Eva 2 mg \(20 UI\) → quedan 7 mg/); assert.match(html, /Para el 22\/05 harían falta 4,5 mg y quedan 2,5: toca preparar otro vial/);
-  assert.match(nb(tomasLine(plan, s, '2026-05-02')), /Llega para <strong>2 tomas de cada uno<\/strong>: 08\/05 y 15\/05/);
+  assert.equal(tomasShort(t), '5 dosis (2 de cada uno y 1 más)');
+  const html = nb(tomasList(t, plan.vial)); assert.match(html, /<strong>08\/05<\/strong>: tú 2,5 mg \(25 UI\) y Eva 2 mg \(20 UI\) → quedan 7 mg/); assert.match(html, /Para el 22\/05 harían falta 4,5 mg y quedan 2,5: llega para uno de los dos; para el otro, otro vial/);
+  assert.match(nb(tomasLine(plan, s, '2026-05-02')), /Llega para <strong>5 dosis \(2 de cada uno y 1 más\)<\/strong>: 08\/05, 15\/05 y 22\/05/);
   await m.setDoseStep(a.id, p.id, '2026-05-15', 3); await m.setDoseStep(b.id, q.id, '2026-05-15', 2.5);
-  ({ t } = await left()); assert.deepEqual(t.rounds.map((r) => [r.date, r.left]), [['2026-05-08', 7], ['2026-05-15', 1.5]], 'si suben la segunda semana');
+  ({ t } = await left()); assert.deepEqual(t.rounds.map((r) => [r.date, r.left]), [['2026-05-08', 7], ['2026-05-15', 1.5]], 'si suben la segunda semana'); assert.equal(tomasShort(t), '4 dosis (2 de cada uno)', 'con 1,5 mg ya no llega para nadie');
 });
 test('tomas que quedan: caducidad, toma ya hecha hoy, rango (cuenta la mayor), a demanda y cuando no llega', async () => {
   const { m, a, b, p, q, dose, left } = await house('2026-05-08');
   await m.saveVial(a.id, p.id, { mg: 30, ml: 3, days: 14, date: '2026-05-08', time: '12:00' }); await dose(a.id, p, 2, '2026-05-08');
   let { t } = await left(); assert.deepEqual(t.rounds.map((r) => [r.date, r.items.map((x) => x.name).join()]), [['2026-05-08', 'Eva'], ['2026-05-15', 'tú,Eva'], ['2026-05-22', 'tú,Eva']]); assert.equal(t.miss, null);
-  assert.equal(tomasShort(t), '2 tuyas y 3 de Eva'); assert.match(nb(tomasList(t, { mg: 30, ml: 3 })), /Caduca el 22\/05 y sobran 21 mg/);
-  await dose(b.id, q, 26, '2026-05-08'); ({ t } = await left()); assert.equal(tomasShort(t), 'no llega para la próxima de todos');
+  assert.equal(tomasShort(t), '5 dosis (2 tuyas y 3 de Eva)'); assert.match(nb(tomasList(t, { mg: 30, ml: 3 })), /Caduca el 22\/05 y sobran 21 mg/);
+  const x = await dose(b.id, q, 26, '2026-05-08'); ({ t } = await left()); assert.equal(tomasShort(t), '1 dosis, no para los dos'); assert.ok(x); await dose(b.id, q, 1.5, '2026-05-08'); ({ t } = await left()); assert.equal(tomasShort(t), 'no llega para la próxima dosis');
   const pt = await m.addPlan(a.id, { mode: 'continuo', start: '2026-05-01', productId: 'pt141', phases: [ph(1, null, 1.75, 2, 'mg', 'A demanda, máximo 2 veces por semana')] });
   await m.saveVial(a.id, pt.id, { mg: 10, ml: 2, days: 28, date: '2026-05-01', time: '10:00' });
   const d = async (mg) => { if (mg) await dose(a.id, pt, mg, '2026-05-02'); return tomasShort((await left(pt.id)).t); };
-  assert.equal(await d(2), '4 tomas de 1,75 mg o 2 mg'); assert.equal(await d(2), '3 tomas de 1,75 mg o 2 mg'); assert.equal(await d(0.75), '2 tomas de 2 mg (o 3 de 1,75 mg)');
+  assert.equal(await d(2), '4 dosis de 1,75 mg o 2 mg'); assert.equal(await d(2), '3 dosis de 1,75 mg o 2 mg'); assert.equal(await d(0.75), '2 dosis de 2 mg (o 3 de 1,75 mg)');
   const sem = { plan: { ...p, phases: [ph(1, null, 1, 2, 'mg', '1 vez por semana')] }, admins: [{ planId: p.id, status: 'realizado', date: '2026-05-06' }] };
   assert.deepEqual(upcoming(sem, '2026-05-08', '2026-05-22').map((x) => [x.date, x.mg]), [['2026-05-13', 2], ['2026-05-20', 2]], 'sin día fijo: cada 7 días desde la última');
 });
@@ -62,7 +62,7 @@ test('vuelta tras dejarlo: se detecta, se ofrece para los dos y el ciclo nuevo e
   const old = (await pl(a.id)).find((x) => x.id === p.id); assert.ok(old.closed); assert.equal(old.lastDay, '2026-05-08'); assert.equal(old.vial, null);
   assert.equal(np.vial.mg, 15); assert.equal(phaseFor(np, '2026-07-03').week, 1); assert.equal(phaseFor(np, '2026-07-10').amount, 2.5); assert.equal(phaseFor(nq, '2026-07-10').amount, 1);
   assert.deepEqual((await ad(a.id)).map((x) => [x.date, x.planId === np.id]), (await ad(a.id)).map((x) => [x.date, x.date >= '2026-07-03']));
-  const { s, t } = await left(np.id); assert.equal(s.left, 12); assert.equal(tomasShort(t), '3 tomas de cada uno'); assert.deepEqual(await gaps(ctx, '2026-07-04'), [], 'no se vuelve a preguntar');
+  const { s, t } = await left(np.id); assert.equal(s.left, 12); assert.equal(tomasShort(t), '6 dosis (3 de cada uno)'); assert.deepEqual(await gaps(ctx, '2026-07-04'), [], 'no se vuelve a preguntar');
   assert.equal((await m.agenda(a.id, '2026-07-03')).slots[0].status, 'done');
 });
 test('vuelta tras dejarlo: si el ciclo viejo ya está aparte, solo se mueve el inicio; con pausa, sin fases o dicho que no, no se pregunta', async () => {
@@ -74,4 +74,13 @@ test('vuelta tras dejarlo: si el ciclo viejo ya está aparte, solo se mueve el i
   await assert.rejects(m.startAgain(a.id, n.id, '2026-08-01'), /futuro/);
   const pz = { ...p, id: 'z', closed: false, end: '', lastDay: '', pauses: [{ id: '1', from: '2026-05-09', to: '2026-07-02' }] }, ds = ['2026-05-08', '2026-07-03'].map((date) => ({ planId: 'z', status: 'realizado', date }));
   assert.equal(gapOf(pz, ds, [pz], () => 'r', '2026-07-04'), null); assert.ok(gapOf({ ...pz, pauses: [] }, ds, [pz], () => 'r', '2026-07-04')); assert.equal(gapOf({ ...pz, pauses: [], phases: phases(2).slice(0, 1) }, ds, [pz], () => 'r', '2026-07-04'), null);
+});
+test('las dosis que quedan bajan con lo registrado por cada uno, sea o no lo del plan', async () => {
+  const { m, a, b, p, q, dose, left } = await house('2026-05-08'); await m.setDoseStep(b.id, q.id, '2026-05-01', 2);
+  await m.saveVial(a.id, p.id, { mg: 15, ml: 1.5, days: 28, date: '2026-05-01', time: '12:00' }); await dose(a.id, p, 2, '2026-05-01'); await dose(b.id, q, 1.5, '2026-05-01');
+  const see = async () => { const { s, t } = await left(); return [s.left, tomasShort(t)]; };
+  assert.deepEqual(await see(), [11.5, '5 dosis (2 de cada uno y 1 más)']);
+  await dose(a.id, p, 2, '2026-05-08'); assert.deepEqual(await see(), [9.5, '4 dosis (1 tuya, 2 de Eva y 1 más)']);
+  const x = await dose(b.id, q, 2, '2026-05-08'); assert.deepEqual(await see(), [7.5, '3 dosis (1 de cada uno y 1 más)']);
+  await dose(a.id, p, 4, '2026-05-15'); assert.deepEqual(await see(), [3.5, '1 dosis (1 de Eva)'], 'si se pone más, quedan menos'); assert.ok(x);
 });

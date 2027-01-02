@@ -31,7 +31,7 @@ export function upcoming({ plan, admins }, from, to) {
   return out;
 }
 
-// Cuántas tomas salen de lo que queda, en orden de fecha y hasta que caduca. Si un día les toca a varios, o llega para todos o no cuenta.
+// Cuántas dosis salen de lo que queda, en orden de fecha y hasta que caduca. Si un día no llega para todos, «extra» dice para cuántos sí.
 export function tomasLeft(plan, s, today = todayISO()) {
   const people = plan?._people || [];
   if (!plan?.vial || !s || s.expired || !people.length) return null;
@@ -47,20 +47,25 @@ export function tomasLeft(plan, s, today = todayISO()) {
   let left = s.left, miss = null;
   for (const date of days) {
     const items = all.flatMap((x) => x.next.filter((y) => y.date === date).map((y) => ({ name: x.name, mg: y.mg, text: y.text }))), need = r3(items.reduce((a, x) => a + x.mg, 0));
-    if (need > left + 1e-9) { miss = { date, need, items }; break; }
+    if (need > left + 1e-9) {
+      let r = left, extra = 0; for (const mg of items.map((x) => x.mg).sort((x, y) => x - y)) if (mg <= r + 1e-9) { r = r3(r - mg); extra++; }
+      miss = { date, need, items, extra }; break;
+    }
     left = r3(left - need); rounds.push({ date, items, left });
   }
   return { rounds, left, miss, people: all.map((x) => x.name), none: !days.length, expires: s.expires };
 }
-const plural = (n) => `${n} ${n === 1 ? 'toma' : 'tomas'}`;
-// «2 tomas de cada uno», «3 tomas de 2 mg»…
+const plural = (n) => `${n} dosis`;
+// «5 dosis (2 de cada uno y 1 más)», «3 dosis de 2 mg»…
 export function tomasShort(t) {
   if (!t || t.none) return '';
-  if (t.demand) return !t.nLow ? 'no llega para otra toma' : !t.n ? `no llega para ${t.hi}; sí para ${plural(t.nLow)} de ${t.lo}` : `${plural(t.n)}${t.range ? (t.n === t.nLow ? ` de ${t.lo} o ${t.hi}` : ` de ${t.hi} (o ${t.nLow} de ${t.lo})`) : ` de ${t.hi}`}`;
-  if (!t.rounds.length) return t.people.length > 1 && t.miss.items.length > 1 ? 'no llega para la próxima de todos' : 'no llega para la próxima toma';
+  if (t.demand) return !t.nLow ? 'no llega para otra dosis' : !t.n ? `no llega para ${t.hi}; sí para ${plural(t.nLow)} de ${t.lo}` : `${plural(t.n)}${t.range ? (t.n === t.nLow ? ` de ${t.lo} o ${t.hi}` : ` de ${t.hi} (o ${t.nLow} de ${t.lo})`) : ` de ${t.hi}`}`;
+  const extra = t.miss?.extra || 0;
+  if (!t.rounds.length) return extra ? `${plural(extra)}, no para ${t.miss.items.length === 2 ? 'los dos' : 'todos'}` : 'no llega para la próxima dosis';
   const n = t.people.map((p) => t.rounds.reduce((a, r) => a + r.items.filter((x) => x.name === p).length, 0));
   if (n.length === 1) return plural(n[0]);
-  return n.every((x) => x === n[0]) ? `${plural(n[0])} de cada uno` : list(t.people.map((p, i) => `${n[i]} ${p === 'tú' ? (n[i] === 1 ? 'tuya' : 'tuyas') : `de ${esc(p)}`}`));
+  const parts = n.every((x) => x === n[0]) ? [`${n[0]} de cada uno`] : t.people.map((p, i) => (n[i] ? `${n[i]} ${p === 'tú' ? (n[i] === 1 ? 'tuya' : 'tuyas') : `de ${esc(p)}`}` : '')).filter(Boolean);
+  return `${plural(n.reduce((a, x) => a + x, 0) + extra)} (${list([...parts, ...(extra ? [`${extra} más`] : [])])})`;
 }
 // Una línea por día, con las marcas de la jeringa y lo que va quedando.
 export function tomasList(t, vial, max = 5) {
@@ -68,14 +73,14 @@ export function tomasList(t, vial, max = 5) {
   const ui = (mg) => { const q = doseVolume(vial, mg, 'mg'); return q ? ` (${uiText(q)})` : ''; }, many = t.people.length > 1;
   const rows = t.rounds.slice(0, max).map((r) => `<li><strong>${dm(r.date)}</strong>: ${list(r.items.map((x) => `${many ? `${esc(x.name)} ` : ''}${esc(x.text)}${ui(x.mg)}`))} → quedan ${fmtNum(r.left, 3)}\u00a0mg</li>`);
   const more = t.rounds.length > max ? `<li>… y así hasta el <strong>${dm(t.rounds[t.rounds.length - 1].date)}</strong></li>` : '';
-  const end = t.miss ? `Para el ${dm(t.miss.date)} ${many && t.miss.items.length > 1 ? 'harían falta' : 'hacen falta'} ${fmtNum(t.miss.need, 3)}\u00a0mg y ${t.left ? `quedan ${fmtNum(t.left, 3)}` : 'no queda nada'}: toca preparar otro vial.` : `Caduca el ${dm(t.expires)}${t.left > 0 ? ` y sobran ${fmtNum(t.left, 3)}\u00a0mg` : ''}.`;
-  return `<ul class="plain tomas">${rows.join('')}${more}</ul><p class="small">${end}</p>`;
+  const end = t.miss ? `Para el ${dm(t.miss.date)} ${many && t.miss.items.length > 1 ? 'harían falta' : 'hacen falta'} ${fmtNum(t.miss.need, 3)}\u00a0mg y ${t.left ? `quedan ${fmtNum(t.left, 3)}` : 'no queda nada'}: ${t.miss.extra ? `llega para ${t.miss.items.length === 2 ? 'uno de los dos' : `${t.miss.extra} de ${t.miss.items.length}`}; para ${t.miss.items.length - t.miss.extra === 1 ? 'el otro' : 'los demás'}, otro vial` : 'toca preparar otro vial'}.` : `Caduca el ${dm(t.expires)}${t.left > 0 ? ` y sobran ${fmtNum(t.left, 3)}\u00a0mg` : ''}.`;
+  return `${rows.length ? `<ul class="plain tomas">${rows.join('')}${more}</ul>` : ''}<p class="small">${end}</p>`;
 }
 // Para Hoy y la tarjeta del plan: una frase y el botón.
 export function tomasLine(plan, s, today = todayISO()) {
   const t = tomasLeft(plan, s, today), x = tomasShort(t);
   if (!x) return '';
-  const days = t.rounds?.length ? `: ${t.rounds.length > 3 ? `hasta el ${dm(t.rounds[t.rounds.length - 1].date)}` : list(t.rounds.map((r) => dm(r.date)))}` : '';
+  const ds = [...(t.rounds || []).map((r) => r.date), ...(t.miss?.extra ? [t.miss.date] : [])], days = ds.length ? `: ${ds.length > 3 ? `hasta el ${dm(ds[ds.length - 1])}` : list(ds.map(dm))}` : '';
   return `<p class="freq">${/^no llega/.test(x) ? x.replace(/^n/, 'N') : `Llega para <strong>${x}</strong>`}${days}.${t.demand ? '' : ` <button type="button" class="link noprint" data-amounts="${plan.id}">Cambiar las próximas cantidades</button>`}</p>`;
 }
 // «Tu cantidad desde el 08/01. Tu protocolo, esta semana: 2 mg.»

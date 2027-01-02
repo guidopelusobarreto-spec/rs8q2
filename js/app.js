@@ -31,7 +31,7 @@ const ROUTES = {
   viales: VL.viales, existencias, protocolos: H.protocolos, ficha: H.ficha, texto: H.texto, mas: H.mas, acerca: H.acerca,
 };
 
-export const APP_VERSION = 'v42 · 2-ene-2027'; // subir junto con CACHE en sw.js
+export const APP_VERSION = 'v43 · 2-ene-2027'; // subir junto con CACHE en sw.js
 export const ctx = { store: null, model: null, profileId: null, ui: null, locked: false, lastActive: Date.now() };
 
 async function loadUI() {
