@@ -94,10 +94,10 @@ export async function amountsDialog(ctx, raw) {
   const at = (p, d) => { const f = phaseFor(p.plan, d); return f && !f.none ? f : null; }, own = people.some((p) => p.plan.doseSteps?.some((x) => x.amount != null));
   const who = (p) => (p.name === 'tú' ? 'Tú' : p.name), unit = (p) => at(p, first)?.unit || p.plan.phases?.[0]?.unit || 'mg';
   const res = await dialog(`<form><h2>Próximas cantidades</h2>
-    <p class="small">Lo decides tú. Vale desde ese día hasta que lo cambies: puedes volver cada semana. Vacío = no cambia.</p>
+    <p class="small">Lo decides tú. Queda fijada desde ese día hasta que la cambies, aunque tu protocolo suba. Para varias subidas, ponlas de una en una, por orden de fecha. Vacío = no cambia.</p>
     ${field('Desde el', inp('from', first, `type="date" required min="${t}"`), true)}
     ${people.map((p, i) => { const f = at(p, first); return field(`${esc(who(p))} (${esc(unit(p))})`, inp(`a${i}`, f && f.amountMax == null ? f.amount ?? '' : '', 'type="number" step="any" min="0" inputmode="decimal"')) + `<p class="small muted" data-proto="${i}"></p>`; }).join('')}
-    <div class="guide" id="amtCalc" aria-live="polite"></div>
+    <div id="amtLost" aria-live="polite"></div><div class="guide" id="amtCalc" aria-live="polite"></div>
     ${subKey(raw.substance || raw.productId).startsWith('reta') ? '<p class="small muted">Para comparar: en los ensayos se empezó con 2 mg y se subió cada 4 semanas (<a href="https://www.hcplive.com/view/retatrutide-weight-loss-endpoints-phase-3-obesity-trial" target="_blank" rel="noopener">TRIUMPH-1</a>).</p>' : ''}
     <input type="hidden" name="clear"><div class="row"><button class="ok">Guardar</button>${own ? '<button type="button" class="sec" id="amtClear">Volver a las del protocolo</button>' : ''}<button type="button" class="ghost" data-close>Cancelar</button></div></form>`, {
     onOpen: (dl) => {
@@ -106,6 +106,8 @@ export async function amountsDialog(ctx, raw) {
         const from = g('from');
         people.forEach((p, i) => { const f = from && at(p, from); dl.querySelector(`[data-proto="${i}"]`).textContent = f ? `En su protocolo, semana ${f.week}: ${amountText(f.proto || f)}`.replace('En su', p.name === 'tú' ? 'En tu' : 'En su') : ''; });
         const sim = s && from ? tomasLeft({ ...plan, _people: people.map((p, i) => ({ ...p, plan: withStep(p.plan, from, g(`a${i}`)) })) }, s, t) : null, x = tomasShort(sim);
+        const lost = people.flatMap((p, i) => { const a = g(`a${i}`), l = from && a !== '' && pins(p.plan, from, a) ? laterSteps(p.plan, from) : []; return l.length ? [`${esc(who(p))}: ${l.map((z) => `${dm(z.from)}, ${z.amount == null ? 'protocolo' : fmtNum(z.amount, 3)}`).join(' · ')}`] : []; });
+        dl.querySelector('#amtLost').innerHTML = lost.length ? `<div class="alert warn"><p><strong>Se quitan las que habías puesto para después</strong> (${lost.join('; ')}). Vuelve a ponerlas si las quieres.</p></div>` : '';
         dl.querySelector('#amtCalc').innerHTML = x ? `<p>Con eso, al vial de ahora (${fmtNum(s.left, 3)}\u00a0mg) ${/^no llega/.test(x) ? `<strong>${x.replace('no llega', 'no le llega')}</strong>` : `le quedan <strong>${x}</strong>`}:</p>${tomasList(sim, v)}` : '<p>Cuando haya un vial anotado, aquí se ve para cuántas tomas llega.</p>';
       };
       dl.querySelector('form').addEventListener('input', calc); calc();
@@ -115,7 +117,7 @@ export async function amountsDialog(ctx, raw) {
       let n = 0;
       for (const [i, p] of people.entries()) {
         const a = String(d[`a${i}`] ?? '').trim();
-        if (d.clear) { if (p.plan.doseSteps?.length) { await m.setDoseStep(p.profileId, p.plan.id, d.from, null); n++; } } else if (a !== '') { const f = at(p, d.from); if (!f || f.amountMax != null || Number(f.amount) !== Number(a) || f.proto) { await m.setDoseStep(p.profileId, p.plan.id, d.from, a); n++; } }
+        if (d.clear) { if (p.plan.doseSteps?.length) { await m.setDoseStep(p.profileId, p.plan.id, d.from, null); n++; } } else if (a !== '' && pins(p.plan, d.from, a)) { await m.setDoseStep(p.profileId, p.plan.id, d.from, a); n++; }
       }
       return { n, clear: !!d.clear };
     },
@@ -123,7 +125,14 @@ export async function amountsDialog(ctx, raw) {
   if (res) toast(res.clear ? 'Vuelven las cantidades del protocolo' : res.n ? 'Cantidades guardadas' : 'Sin cambios');
   return !!res;
 }
-const withStep = (plan, from, amount) => (String(amount ?? '').trim() === '' || !(Number(amount) > 0) ? plan : { ...plan, doseSteps: [...(plan.doseSteps || []).filter((x) => x.from < from), { from, amount: Number(amount) }] });
+// ¿Hay que guardarla? Escribir la misma cantidad que ya marca el plan la FIJA (si no, en la fase siguiente cambiaría sola).
+// Solo se deja igual si ya era suya o si hay otras puestas para después, que se perderían sin querer.
+const laterSteps = (plan, from) => (plan.doseSteps || []).filter((x) => x.from > from);
+export const pins = (plan, from, amount) => {
+  const f = phaseFor(plan, from), same = f && !f.none && f.amountMax == null && Number(f.amount) === Number(amount);
+  return !same || (!f.proto && !laterSteps(plan, from).length);
+};
+const withStep = (plan, from, amount) => (String(amount ?? '').trim() === '' || !(Number(amount) > 0) || !pins(plan, from, amount) ? plan : { ...plan, doseSteps: [...(plan.doseSteps || []).filter((x) => x.from < from), { from, amount: Number(amount) }] });
 
 // ── Vuelta tras dejarlo ──
 // Un plan con fases que sigue contando semanas aunque hubo 4 semanas o más sin tomas: marcaría la cantidad de una semana que no toca.

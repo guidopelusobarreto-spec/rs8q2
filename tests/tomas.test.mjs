@@ -1,7 +1,7 @@
 // Tomas que quedan en el vial, próximas cantidades y vuelta tras dejar una sustancia. Datos neutros.
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { Model, phaseFor } from '../js/model.js'; import { MemoryStore } from '../js/store.js';
-import { homeVials, vialStatus, nowDose, planPhases } from '../js/vial.js'; import { tomasLeft, tomasShort, tomasList, tomasLine, gapOf, gaps, gapsHTML, upcoming } from '../js/tomas.js';
+import { homeVials, vialStatus, nowDose, planPhases } from '../js/vial.js'; import { tomasLeft, tomasShort, tomasList, tomasLine, gapOf, gaps, gapsHTML, upcoming, pins } from '../js/tomas.js';
 import { putStock } from '../js/stock.js'; import { calendarEvents } from '../js/ajustes.js';
 const ph = (f, t, amount, amountMax, unit, frequency) => ({ fromWeek: f, toWeek: t, amount, amountMax, unit, frequency, note: '' }), nb = (s) => s.replaceAll('\u00a0', ' ');
 const FR = 'Viernes a las 21:30', phases = (k) => [ph(1, 4, k, null, 'mg', FR), ph(5, 8, 2 * k, null, 'mg', FR), ph(9, null, 3 * k, null, 'mg', FR)];
@@ -83,4 +83,13 @@ test('las dosis que quedan bajan con lo registrado por cada uno, sea o no lo del
   await dose(a.id, p, 2, '2026-05-08'); assert.deepEqual(await see(), [9.5, '4 dosis (1 tuya, 2 de Eva y 1 más)']);
   const x = await dose(b.id, q, 2, '2026-05-08'); assert.deepEqual(await see(), [7.5, '3 dosis (1 de cada uno y 1 más)']);
   await dose(a.id, p, 4, '2026-05-15'); assert.deepEqual(await see(), [3.5, '1 dosis (1 de Eva)'], 'si se pone más, quedan menos'); assert.ok(x);
+});
+test('escribir la cantidad que ya marca el plan la fija: no sube sola en la fase siguiente; no borra otras puestas para después', async () => {
+  const { m, a, p } = await house('2026-05-02'), one = async () => (await m.list('plans', a.id)).find((x) => x.id === p.id);
+  let x = await one(); assert.equal(phaseFor(x, '2026-05-29').amount, 4, 'sin fijar, la semana 5 sube'); assert.ok(pins(x, '2026-05-08', '2'), 'hay que guardarla');
+  await m.setDoseStep(a.id, p.id, '2026-05-08', 2); x = await one(); assert.equal(phaseFor(x, '2026-05-29').amount, 2); assert.equal(pins(x, '2026-05-15', '2'), false, 'ya es suya'); assert.ok(pins(x, '2026-05-15', '2.5'));
+  for (const [d, n] of [['2026-05-29', 2.5], ['2026-06-05', 3], ['2026-06-12', 3.5], ['2026-06-19', 4]]) await m.setDoseStep(a.id, p.id, d, n);
+  x = await one(); assert.deepEqual(['2026-05-22', '2026-05-29', '2026-06-05', '2026-06-12', '2026-06-19', '2026-07-03'].map((d) => phaseFor(x, d).amount), [2, 2.5, 3, 3.5, 4, 4]);
+  assert.equal(pins(x, '2026-05-08', '2'), false, 'guardar sin tocar no borra las siguientes');
+  const y = { ...x, doseSteps: [{ from: '2026-05-29', amount: 2.5 }] }; assert.equal(pins(y, '2026-05-08', '2'), false);
 });
